@@ -1626,7 +1626,8 @@ function renderWeightsExport() {
   const x = app.wx; if (!x) return;
   const l = x.last;
   $("#wx-state").innerHTML = (l ? `Last sent v${l.version} by ${esc(l.user)} at ${localTime(l.ts)}${l.ok ? "" : ` <span class="warn">(${esc(l.error || "failed")})</span>`}` : "Not sent from VolMarker yet") +
-    (x.changed ? ` · <b class="warn">weights changed since</b>` : " · up to date");
+    (x.changed ? ` · <b class="warn">weights changed since</b>` : " · up to date") +
+    (x.copies?.length ? ` · also sent as ${x.copies.join(", ")}` : "");
   if (!$("#wx-user").value) $("#wx-user").value = fenicsUserDefault();
   $("#wx-send").disabled = app.dirty;
   $("#wx-send").title = app.dirty ? "Publish first: the published version is sent" : `POST to ${x.url}/xmlposter`;

@@ -14,6 +14,9 @@
   DC spreads   <dc_spread_dir>/<CCY1><CCY2>spreads.txt        only if the pair's dc_factor >= 0.01
       1d,<ATM spread x 0.5 x dc_factor>
   History      <history_dir>/<CCY1><CCY2>_yyyymmdd_hhmmss.csv  a copy of the Fenics file
+  Copies       <fenics_dir>/<COPY>volsurface.txt              config fenics_copies: the same Fenics
+                                                              surface under another name (gold in
+                                                              grams: XAUCHF also as XGOCHF)
 
 A pair's extra tenors go out in the same notation (3W: 3wk / 3w, 18M: 18mo / 18m) and its
 extra deltas like the 10D (5D: vol5,...,strangle / vol,s5,... and rr5).
@@ -114,9 +117,20 @@ def frontarena_text(rec: dict, resolved: dict, fa_ccy: dict | None = None) -> st
     return _lines(frontarena_lines(rec["pair"], resolved, spreads, fa_ccy))
 
 
+def write_fenics_copies(rec: dict, resolved: dict, fenics_dir: Path, copies: list[str]) -> None:
+    """The pair's Fenics surface again under each copy's name (XAUCHF -> XGOCHF): a
+    change of units (grams for ounces) scales spot by a constant, so the vols are the same."""
+    for copy in copies:
+        a1, a2 = split_pair(copy)
+        atomic_write(Path(fenics_dir) / f"{a1}{a2}volsurface.txt",
+                     _lines(fenics_lines(copy, resolved, bool(rec.get("inverse")))), fsync=False)
+
+
 def write_exports(rec: dict, resolved: dict, dirs: dict[str, Path], history: bool = True,
-                  now: datetime | None = None, fa_ccy: dict | None = None) -> None:
-    """dirs: fenics, frontarena, dc_spread, history. fa_ccy: Front Arena's own currency codes."""
+                  now: datetime | None = None, fa_ccy: dict | None = None,
+                  copies: list[str] | None = None) -> None:
+    """dirs: fenics, frontarena, dc_spread, history. fa_ccy: Front Arena's own currency codes.
+    copies: more names the Fenics file goes out under (config fenics_copies)."""
     pair = rec["pair"]
     c1, c2 = split_pair(pair)
     f1, f2 = fa_pair(pair, fa_ccy)
@@ -125,6 +139,7 @@ def write_exports(rec: dict, resolved: dict, dirs: dict[str, Path], history: boo
     # no flush to disk: the rename keeps readers safe, and the next publish rewrites them anyway
     atomic_write(Path(dirs["frontarena"]) / f"{f1}{f2}volsurface.txt", frontarena_text(rec, resolved, fa_ccy), fsync=False)
     atomic_write(Path(dirs["fenics"]) / f"{c1}{c2}volsurface.txt", fen, fsync=False)
+    write_fenics_copies(rec, resolved, dirs["fenics"], copies or [])
     dc = rec.get("dc_factor") or 0
     if dc >= 0.01:
         atomic_write(Path(dirs["dc_spread"]) / f"{c1}{c2}spreads.txt", _lines(dc_spread_lines(spreads, dc)), fsync=False)

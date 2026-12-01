@@ -116,8 +116,13 @@ def _currency_calendar(pair: str, events: list[dict], cut: str) -> list[dict]:
 
 
 def fenics_xml(pair: str, weights: dict, holidays: dict[str, set], today: date,
-               user: str, password: str, now: datetime | None = None) -> str:
+               user: str, password: str, now: datetime | None = None, as_pair: str | None = None) -> str:
+    """as_pair: the same weights under another name (config fenics_copies, XAUCHF as
+    XGOCHF): events and holidays are the pair's, only its currency codes change."""
     c1, c2 = split_pair(pair)
+    rename = dict(zip((c1, c2), split_pair(as_pair))) if as_pair else {}
+    cc = lambda c: rename.get(c, c)
+    c1, c2 = cc(c1), cc(c2)
     label = f"{c1}/{c2}"                 # node names as the workbook writes them ("EUR/USD Weights")
     now = (now or datetime.now()).astimezone()
     # like VBA Format(x, "0.0000000000000000"): 15 significant digits, so 1.4 stays 1.4000000000000000
@@ -144,6 +149,7 @@ def fenics_xml(pair: str, weights: dict, holidays: dict[str, set], today: date,
               f'     <field name = "EventDesc" value = "{which}"/>',
               f'     <field name = "Value" value = "{v(w)}"/>', "    </node>"]
     for e in fenics_items(pair, weights, holidays, today):
+        e = dict(e, ccy=cc(e["ccy"]))
         what = "Add event weight on holiday" if e["type"] == "Holiday" else "Add event weight"
         node = f'{what} {e["date"].isoformat()} {e["ccy"]} {e["name"]} to {label}'
         L += [f"    <node name = {quoteattr(node)}>",

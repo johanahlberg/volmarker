@@ -323,6 +323,50 @@ class TestServiceAndStore(unittest.TestCase):
         bid, ask = (float(x) for x in next(l for l in lines if l.startswith("vol,EUR,CHF,1mo,")).split(",")[4:6])
         self.assertAlmostEqual((bid + ask) / 2, ec["tenors"]["1M"]["atm"], places=9)
 
+    def test_fenics_copies(self):
+        """Gold in grams: XAUCHF's Fenics surface and weights also go out as XGOCHF."""
+        import json
+        from unittest import mock
+        cfg = Path(self.tmp.name) / "config.json"
+        c = json.loads(cfg.read_text())
+        c["fenics_copies"] = {"XAUCHF": ["XGOCHF"], "xauusd": "EURUSD", "XAGCHF": ["bad"]}
+        cfg.write_text(json.dumps(c))
+        self._marked(self.a, "EURUSD", 7.0)
+        # a pair VolMarker marks is never overwritten; a name that is not a pair is left out
+        self.assertEqual(self.a._fenics_copies(), {"XAUCHF": ["XGOCHF"]})
+        self._marked(self.a, "XAUCHF", 15.0)
+        fen = Path(self.tmp.name) / "exports/fenics"
+        src = (fen / "XAUCHFvolsurface.txt").read_text()
+        self.assertEqual((fen / "XGOCHFvolsurface.txt").read_text(), src.replace(",XAU,CHF,", ",XGO,CHF,"))
+        self.assertNotIn("XAU", (fen / "XGOCHFvolsurface.txt").read_text())
+        self.assertFalse((Path(self.tmp.name) / "exports/frontarena/XGOCHFvolsurface.txt").exists())
+        self.assertFalse(list((Path(self.tmp.name) / "exports").rglob("XGOCHF*spreads*")))
+
+        # a stale copy is rewritten once at start, without a publish
+        copy = (fen / "XGOCHFvolsurface.txt").read_text()
+        (fen / "XGOCHFvolsurface.txt").write_text("stale")
+        self.b.poll_journal()
+        self.b.refresh_fenics_copies()
+        self.assertEqual((fen / "XGOCHFvolsurface.txt").read_text(), copy)
+
+        # weights: posted for the pair, then for the copy under its own name
+        sent = []
+        with mock.patch.object(self.a.store, "config", wraps=self.a.store.config) as conf, \
+                mock.patch("volmarker.service.weights_export.post", side_effect=lambda url, xml: sent.append(xml) or "ok"):
+            base = conf()
+            base["weights_export"]["fenics_url"] = "http://fenics"
+            conf.side_effect = lambda: base
+            r = self.a.send_weights("XAUCHF", "anna", "pw")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["copies"], ["XGOCHF"])
+        self.assertEqual(len(sent), 2)
+        self.assertIn('<node name = "XAU/CHF Weights">', sent[0])
+        self.assertIn('<node name = "XGO/CHF Weights">', sent[1])
+        self.assertIn('<field name = "Currency" value = "XGO"/>', sent[1])
+        self.assertNotIn("XAU", sent[1])
+        self.assertIn("<password></password>", (Path(self.tmp.name) / "exports/weights/fenics/XGOCHF_weights.xml").read_text())
+        self.assertEqual(self.a.weights_status("XAUCHF")["copies"], ["XGOCHF"])
+
     def test_inverse_pair_flips_fenics_rrs_only(self):
         self.a.create_pair("NOKCHF", "marked", None, False)
         st = flat_state("NOKCHF", 9.0, rr25=0.8, bf25=0.3)

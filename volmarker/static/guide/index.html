@@ -341,7 +341,7 @@
 
 <h3>Sending the weights</h3>
 <figure><img src="shots/wt-send.png" alt="Send weights"></figure>
-<p><b>Send to Fenics &amp; Front Arena</b> sends the <i>published</i> version's weights to Fenics (XML poster) and writes the Front Arena event files (FA_FX and FA_WS). Leave the password empty if you are logged in to Fenics. The card says when weights, defaults or the calendar have changed since the last send. <b>Show what is sent</b> lists every line.</p>
+<p><b>Send to Fenics &amp; Front Arena</b> sends the <i>published</i> version's weights to Fenics (XML poster) and writes the Front Arena event files (FA_FX and FA_WS). Leave the password empty if you are logged in to Fenics. The card says when weights, defaults or the calendar have changed since the last send. <b>Show what is sent</b> lists every line. A pair with a Fenics copy (gold in grams: XAUCHF as XGOCHF) is sent under both names; the card says <i>also sent as XGOCHF</i>.</p>
 <div class="tip"><b>Pairs on another cut.</b> Fenics shows events in a calendar per currency, not per pair. On a pair whose expiry cut is not NYC, e.g. USDCNH on TOK, US data released on Friday at 08:30 New York weighs on Monday's TOK expiry, while the NYC pairs have it on Friday. So that the USD calendar doesn't list it twice, VolMarker files the moved event under the pair's other currency, e.g. <i>USD Change in Nonfarm Payrolls (TOK)</i> under CNH on Monday. The weights are the same; Front Arena gets the events unchanged.</div>
 
 <!-- ------------------------------------------------------------------ -->
@@ -461,6 +461,7 @@
   <thead><tr><th>File</th><th>Content</th></tr></thead>
   <tr><td><code>&lt;PAIR&gt;volsurface.txt</code> (Front Arena)</td><td>Pure mids, never skewed. CNH pairs are written as CNY, which is what Front Arena expects.</td></tr>
   <tr><td><code>&lt;PAIR&gt;volsurface.txt</code> (Fenics)</td><td>The quoted surface, skew included.</td></tr>
+  <tr><td><code>&lt;COPY&gt;volsurface.txt</code> (Fenics)</td><td>The same Fenics surface under another name, for pairs set up in <code>fenics_copies</code>, e.g. gold in grams: XAUCHF also as XGOCHF.</td></tr>
   <tr><td><code>&lt;PAIR&gt;spreads.txt</code></td><td>The DC spread file, for pairs with a DC spread factor.</td></tr>
   <tr><td><code>&lt;PAIR&gt;_date_time.csv</code></td><td>A copy of the Fenics file for every manual publish, as the Excel macro made.</td></tr>
 </table>
@@ -529,6 +530,7 @@
   <tr><td><code>history_dir</code></td><td><code>exports/history</code></td><td>A dated copy of the Fenics file for every manual publish. Empty (<code>""</code>): no copies.</td></tr>
   <tr><td><code>excel_dir</code></td><td>empty</td><td>Where Excel writes the files of pairs marked in Excel. Empty: <code>frontarena_dir</code>.</td></tr>
   <tr><td><code>frontarena_ccy</code></td><td><code>{"CNH": "CNY"}</code></td><td>Currencies Front Arena knows under another code. Used in Front Arena file names and lines only; Fenics keeps the original code.</td></tr>
+  <tr><td><code>fenics_copies</code></td><td><code>{}</code></td><td>More names a pair's Fenics surface and event weights go out under, e.g. <code>{"XAUCHF": ["XGOCHF"], "XAUEUR": ["XGOEUR"]}</code> for gold in grams. The copy has the same vols with the currency code replaced; no Front Arena or DC spread files. Copies are rewritten at start and when the setting changes. A name VolMarker marks itself is never overwritten.</td></tr>
 </table>
 
 <h3>Staleness, history and market data</h3>

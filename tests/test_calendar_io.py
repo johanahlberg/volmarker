@@ -145,6 +145,14 @@ class TestWeightsExport(unittest.TestCase):
         self.assertIn('<node name = "Add event weight 2026-10-29 USD FOMC Rate Decision (Upper Bound) to EUR/USD">', x)
         self.assertRegex(x, r'FirstCcy for EUR/USD">\s*<field name = "Country" value = "USD"/>[\s\S]*?0\.5000000000000000')
 
+    def test_xml_as_copy(self):
+        """config fenics_copies: the same weights under the copy's currency codes"""
+        x = wx.fenics_xml("EURUSD", self.W, self.HOL, self.TODAY, "anna", "pw", datetime(2026, 10, 21, 9, 30))
+        y = wx.fenics_xml("EURUSD", self.W, self.HOL, self.TODAY, "anna", "pw", datetime(2026, 10, 21, 9, 30),
+                          as_pair="EURCHF")
+        self.assertEqual(y, x.replace("EUR/USD", "EUR/CHF").replace('"USD"', '"CHF"').replace(" USD ", " CHF "))
+        self.assertIn('<field name = "CtrCcy" value = "CHF"/>', y)
+
     def test_frontarena(self):
         fx, ws = wx.frontarena_lines("EURUSD", self.W, self.HOL, self.TODAY, "%d.%m.%Y")
         self.assertEqual(fx[0], "USD,29.10.2026,FOMC Rate Decision (Upper Bound),1.4")

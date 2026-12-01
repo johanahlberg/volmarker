@@ -398,10 +398,12 @@ class Service:
         fx, ws = weights_export.frontarena_lines(pair, w, holidays, today, cfg["date_format"], self._fa_ccy())
         items = weights_export.fenics_items(pair, w, holidays, today)
         last = self._last_weights_sent(pair)
+        copies = self._fenics_copies().get(pair, [])
         fp = weights_export.fingerprint(pair, w, holidays, today)
         return {"version": rec["version"], "fingerprint": fp, "last": last,
                 "changed": not last or not last.get("ok") or last.get("fingerprint") != fp,
                 "url": cfg["fenics_url"], "fenics": [dict(e, date=e["date"].isoformat()) for e in items],
+                "copies": copies,
                 "fa_fx": fx, "fa_ws": ws, "weekdays": w["weekdays"],
                 "holiday1": w["holiday1"], "holiday2": w["holiday2"]}
 
@@ -420,23 +422,40 @@ class Service:
         fp = weights_export.fingerprint(pair, w, holidays, today)
         entry = {"ts": now_iso(), "user": self.user, "pair": pair, "version": rec["version"],
                  "fingerprint": fp, "fa": True, "fenics": False, "ok": False}
-        xml = weights_export.fenics_xml(pair, w, holidays, today, username, password)
-        shown = xml.replace(f"<password>{weights_export.escape(password)}</password>", "<password></password>")
-        atomic_write(self._export_dir(cfg["fenics_dir"]) / f"{c1}{c2}_weights.xml", shown)
+        # the pair itself, then its copies under their own names (config fenics_copies, XAUCHF as XGOCHF)
+        copies = self._fenics_copies().get(pair, [])
+        if copies:
+            entry["copies"] = copies
+        hide = lambda x: x.replace(f"<password>{weights_export.escape(password)}</password>", "<password></password>")
+        sends = []
+        for name in [pair] + copies:
+            xml = weights_export.fenics_xml(pair, w, holidays, today, username, password,
+                                            as_pair=None if name == pair else name)
+            a1, a2 = split_pair(name)
+            atomic_write(self._export_dir(cfg["fenics_dir"]) / f"{a1}{a2}_weights.xml", hide(xml))
+            sends.append((name, xml))
+        shown = hide(sends[0][1])
         response = ""
         if not cfg["fenics_url"]:
             entry["error"] = "No Fenics server set (config.json: weights_export.fenics_url)"
         elif not username or not password:
             entry["error"] = "Fenics user and password needed"
         else:
-            try:
-                response = weights_export.post(cfg["fenics_url"], xml)
-                entry["fenics"] = "error" not in response.lower()
-                entry["ok"] = entry["fenics"]
-                if not entry["ok"]:
-                    entry["error"] = "Fenics answered with an error"
-            except OSError as e:
-                entry["error"] = f"Could not reach Fenics: {e}"
+            entry["fenics"] = True
+            for name, xml in sends:
+                label = "" if name == pair else f"{name}: "
+                try:
+                    r = weights_export.post(cfg["fenics_url"], xml)
+                except OSError as e:
+                    entry["fenics"] = False
+                    entry["error"] = f"{label}Could not reach Fenics: {e}"
+                    break
+                response += (f"--- {name} ---\n" if copies else "") + r
+                if "error" in r.lower():
+                    entry["fenics"] = False
+                    entry["error"] = f"{label}Fenics answered with an error"
+                    break
+            entry["ok"] = entry["fenics"]
         log = self.store.root / "exports" / "weights_sent.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
         with open(log, "a", encoding="utf-8") as f:
@@ -1188,7 +1207,62 @@ class Service:
         # a history copy for manual publishes, as the Excel macro made (empty history_dir: none); the
         # pair's history.jsonl keeps every version anyway
         copy = rec.get("source") == "manual" and bool(self.store.config().get("history_dir"))
-        exports.write_exports(rec, resolve(rec), dirs, history=copy, fa_ccy=self._fa_ccy())
+        exports.write_exports(rec, resolve(rec), dirs, history=copy, fa_ccy=self._fa_ccy(),
+                              copies=self._fenics_copies().get(rec["pair"], []))
+
+    def _fenics_copies(self) -> dict[str, list[str]]:
+        """Config fenics_copies: pair -> more names its Fenics surface and weights go out
+        under (gold in grams: {"XAUCHF": ["XGOCHF"]}). A name VolMarker marks itself, or
+        one that is not a pair, is left out, so a copy never overwrites a real surface."""
+        m = self.store.config().get("fenics_copies")
+        if not isinstance(m, dict):
+            return {}
+        own = set(self.store.list_pairs())
+        out: dict[str, list[str]] = {}
+        for src, names in m.items():
+            names = [names] if isinstance(names, str) else names if isinstance(names, list) else []
+            for name in names:
+                try:
+                    pair, copy = normalise_pair(str(src)), normalise_pair(str(name))
+                except ValueError:
+                    self._warn_copy(f"config fenics_copies: {src} -> {name} is not a currency pair, ignored")
+                    continue
+                if copy in own:
+                    self._warn_copy(f"config fenics_copies: {copy} is a pair VolMarker marks, not written as a copy of {pair}")
+                    continue
+                if copy != pair and copy not in out.setdefault(pair, []):
+                    out[pair].append(copy)
+        return out
+
+    def _warn_copy(self, msg: str) -> None:
+        warned = self.__dict__.setdefault("_copy_warned", set())
+        if msg not in warned:
+            warned.add(msg)
+            log.warning("%s", msg)
+
+    def refresh_fenics_copies(self) -> None:
+        """Write the Fenics copies from each pair's published version whenever config
+        fenics_copies changes (and once at start), so a new or stale copy does not wait
+        for its pair's next publish."""
+        copies = self._fenics_copies()
+        if copies == getattr(self, "_copies_written", None):
+            return
+        fenics_dir = self.store.path_from_config("fenics_dir")
+        done = True
+        for pair, names in copies.items():
+            rec = self.get(pair)
+            if rec is None:                           # not (yet) loaded: try again next round
+                done = False
+                continue
+            if rec.get("excel"):                      # Excel writes this pair's files
+                continue
+            try:
+                exports.write_fenics_copies(rec, resolve(rec), fenics_dir, names)
+            except OSError as e:
+                log.warning("%s: Fenics copies %s could not be written (retrying): %s", pair, ", ".join(names), e)
+                return
+        if done:
+            self._copies_written = copies
 
     def _fa_ccy(self) -> dict:
         """Currencies Front Arena knows under another code (config frontarena_ccy, e.g. CNH -> CNY)."""
@@ -1670,6 +1744,11 @@ class Service:
     def _journal_round(self, n: int) -> None:
         self.poll_journal()
         n += 1
+        if n % 10 == 1:                       # also the first round: stale copies are rewritten at start
+            try:
+                self.refresh_fenics_copies()
+            except Exception:
+                log.exception("Fenics copies failed")
         if n % 10 == 0:
             self.retry_exports()
             try:

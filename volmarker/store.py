@@ -68,6 +68,7 @@ DEFAULT_CONFIG = {
     "history_dir": "exports/history",          # the macro's History folder: a dated copy per manual publish ("" = none)
     "excel_dir": "",                           # where Excel writes the files of pairs marked in Excel (empty: frontarena_dir)
     "frontarena_ccy": {"CNH": "CNY"},          # currencies Front Arena knows under another code (its files only, not Fenics)
+    "fenics_copies": {},                       # pair -> more names its Fenics surface and weights go out under, e.g. {"XAUCHF": ["XGOCHF"]}
     "archive_keep_days": 90,                   # history.jsonl keeps at least this many days; older whole months go to pairs/<PAIR>/archive/
     "stale_minutes_key": 120,
     "stale_minutes_other": 1440,
