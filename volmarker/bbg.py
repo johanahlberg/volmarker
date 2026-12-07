@@ -26,7 +26,7 @@ COUNTRY_CCY = {
     "US": "USD", "EC": "EUR", "SZ": "CHF", "UK": "GBP", "JN": "JPY", "NO": "NOK", "SW": "SEK",
     "CA": "CAD", "AU": "AUD", "NZ": "NZD", "CH": "CNH", "MX": "MXN", "SA": "ZAR", "DE": "DKK",
     "PD": "PLN", "CZ": "CZK", "HU": "HUF", "TU": "TRY", "IS": "ILS", "RU": "RUB", "SI": "SGD",
-    "HK": "HKD",
+    "HK": "HKD", "BZ": "BRL",
     **{c: "EUR" for c in ("GE", "FR", "IT", "SP", "NE", "BE", "AS", "FI", "IR", "PO", "GR",
                           "SO", "SV", "LN", "LV", "ES", "HR", "CY", "MT", "LX", "SK")},
 }
@@ -34,7 +34,8 @@ COUNTRY_CCY = {
 HOME_COUNTRY = {"USD": "US", "EUR": "EC", "CHF": "SZ", "GBP": "UK", "JPY": "JN", "NOK": "NO",
                 "SEK": "SW", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "CNH": "CH", "MXN": "MX",
                 "ZAR": "SA", "DKK": "DE", "PLN": "PD", "CZK": "CZ", "HUF": "HU", "TRY": "TU",
-                "ILS": "IS", "RUB": "RU", "SGD": "SI", "HKD": "HK"}
+                "ILS": "IS", "RUB": "RU", "SGD": "SI", "HKD": "HK",
+                "BRL": "BZ"}
 
 
 def _col(ref: str) -> int:

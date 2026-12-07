@@ -39,6 +39,12 @@ HDR = ["Date Time", "Country Code", "Index", None, "Event", "Period", "Survey", 
 
 
 class TestBloomberg(unittest.TestCase):
+    def test_brazil(self):
+        rows = [HDR, [serial(datetime(2026, 12, 10, 22, 30)), "BZ", "1)", None, "Selic Rate", "", "", "", "", "", 95.0, "BZSTSETA Index"]]
+        r = parse_eco(make_xlsx(rows), "Europe/Zurich")
+        self.assertEqual([(e["ccy"], e["name"]) for e in r["events"]], [("BRL", "Selic Rate")])
+        self.assertEqual(r["skipped"], [])
+
     def test_parse(self):
         rows = [HDR,
                 [serial(datetime(2026, 10, 28, 19, 0)), "US", "1)", None, "FOMC Rate Decision (Upper Bound)", "", "", "", "", "", 98.0, "FDTR Index"],
