@@ -90,7 +90,8 @@ class TestWeightsExport(unittest.TestCase):
     HOL = {"USD": {date(2026, 11, 11)}, "EUR": {date(2026, 11, 13)}}
     TODAY = date(2026, 10, 21)
 
-    def test_both_currencies_on_one_day_are_separate_events(self):
+    def test_both_currencies_on_one_day(self):
+        """Fenics: two events; Front Arena: one per day."""
         from volmarker.calendar import with_defaults
         cal = [{"ccy": "USD", "date": "2026-11-04", "desc": "FOMC Rate Decision", "ts": "2026-11-04T12:00+00:00"},
                {"ccy": "EUR", "date": "2026-11-04", "desc": "ECB Main Refinancing Rate", "ts": "2026-11-04T12:15+00:00"}]
@@ -101,8 +102,9 @@ class TestWeightsExport(unittest.TestCase):
         self.assertEqual([(e["ccy"], e["name"], e["value"]) for e in items],
                          [("EUR", "ECB Main Refinancing Rate", 0.6), ("USD", "FOMC Rate Decision", 0.8)])
         fx, ws = wx.frontarena_lines("EURUSD", w, {}, self.TODAY, "%Y-%m-%d")
-        self.assertEqual(fx, ["EUR,2026-11-04,ECB Main Refinancing Rate,0.6", "USD,2026-11-04,FOMC Rate Decision,0.8"])
-        self.assertEqual(len(ws), 1)                     # FA_WS: one weight per day, as the macro
+        # Front Arena: one event per day, both currencies added up, named after the bigger one
+        self.assertEqual(fx, ["USD,2026-11-04,FOMC Rate Decision,1.4"])
+        self.assertEqual(ws, ["USD,2026-11-03,USD FOMC Rate Decision,2.4"])
         # the ECB set to 0 for this pair (typed as "ECB"): still sent, as an overview, named after the
         # default event; the FOMC keeps its weight; FA_WS gets only the FOMC
         w = with_defaults("EURUSD", {"events": [{"date": "2026-11-04", "ccy": "EUR", "desc": "ECB", "weight": 0}]},
@@ -110,7 +112,7 @@ class TestWeightsExport(unittest.TestCase):
         self.assertEqual(sorted((e["ccy"], e["name"], e["value"]) for e in wx.fenics_items("EURUSD", w, {}, self.TODAY)),
                          [("EUR", "ECB Main Refinancing Rate", 0.0), ("USD", "FOMC Rate Decision", 0.8)])
         fx, ws = wx.frontarena_lines("EURUSD", w, {}, self.TODAY, "%Y-%m-%d")
-        self.assertEqual(len(fx), 2)
+        self.assertEqual(fx, ["USD,2026-11-04,FOMC Rate Decision,0.8"])
         self.assertEqual(ws, ["USD,2026-11-03,USD FOMC Rate Decision,1.8"])
 
     def test_calibrated_weight_split_between_currencies(self):
@@ -181,14 +183,11 @@ class TestWeightsExport(unittest.TestCase):
 
     def test_frontarena(self):
         fx, ws = wx.frontarena_lines("EURUSD", self.W, self.HOL, self.TODAY, "%d.%m.%Y")
-        self.assertEqual(fx[0], "USD,29.10.2026,FOMC Rate Decision Upper Bound,1.4")
+        self.assertEqual(fx[0], "USD,29.10.2026,FOMC Rate Decision (Upper Bound),1.4")
         self.assertEqual(len(fx), 4)                    # the weight-0 event too; not in FA_WS
         # FA_WS: the business day before; 16 Nov (Mon) -> Fri 13 Nov, a EUR holiday: (0.2 + 0.4) / 0.4
-        self.assertEqual(ws[0], "USD,28.10.2026,USD FOMC Rate Decision Upper Bound,2.4")
-        self.assertEqual(ws[-1], f"EUR,13.11.2026,EUR SP PMI,{(0.2 + 0.4) / 0.4:g}")
-        # Front Arena: letters, digits and spaces only, at most 40 characters
-        self.assertEqual(wx.fa_name("GE ZEW Survey (Expectations) & Current, Situation Börse"), "GE ZEW Survey Expectations Current Situa")
-        self.assertTrue(all(len(l.split(",")[2]) <= 40 for l in fx + ws))
+        self.assertEqual(ws[0], "USD,28.10.2026,USD FOMC Rate Decision (Upper Bound),2.4")
+        self.assertEqual(ws[-1], f"EUR,13.11.2026,EUR S&P PMI,{(0.2 + 0.4) / 0.4:g}")
 
 
 if __name__ == "__main__":

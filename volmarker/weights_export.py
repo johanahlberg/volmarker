@@ -33,7 +33,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -163,48 +162,46 @@ def fenics_xml(pair: str, weights: dict, holidays: dict[str, set], today: date,
     return "\r\n".join(L) + "\r\n"
 
 
-FA_NAME_LEN = 40
-
-
-def fa_name(name: str) -> str:
-    """An event description as Front Arena takes it: letters, digits and spaces only
-    (accents dropped, "(", ")", "&", commas ... left out), at most 40 characters."""
-    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
-    plain = " ".join(re.sub(r"[^A-Za-z0-9 ]+", "", plain).split())
-    return plain[:FA_NAME_LEN].rstrip()
+def _one_per_day(evs: list[dict], ccy_in_name: bool) -> dict[date, dict]:
+    """Front Arena takes one event per day: the day's events (both currencies) added
+    up, under the currency and name of the biggest one."""
+    days: dict[date, dict] = {}
+    for e in evs:
+        x = days.setdefault(e["date"], {"weight": 0.0, "top": None})
+        x["weight"] += e["weight"]
+        if x["top"] is None or e["weight"] > x["top"]["weight"]:
+            x["top"] = e
+    return {d: {"ccy": x["top"]["ccy"], "weight": x["weight"],
+                "name": f'{x["top"]["ccy"]} {x["top"]["name"]}' if ccy_in_name else x["top"]["name"]}
+            for d, x in days.items()}
 
 
 def frontarena_lines(pair: str, weights: dict, holidays: dict[str, set], today: date,
                      date_format: str, fa_ccy: dict | None = None) -> tuple[list[str], list[str]]:
-    """(FA_FX lines, FA_WS lines); currencies in Front Arena's codes (fa_ccy, e.g. CNH -> CNY)"""
+    """(FA_FX lines, FA_WS lines); currencies in Front Arena's codes (fa_ccy, e.g. CNH -> CNY).
+    One line per day in both: Front Arena can't take two events (one per currency) on a day."""
     c1, c2 = split_pair(pair)
     fa = lambda c: (fa_ccy or {}).get(c, c)
     evs = [dict(e, ccy=fa(e["ccy"])) for e in _events(pair, weights, today)]
-    fx = [f'{e["ccy"]},{e["date"].strftime(date_format)},{fa_name(e["name"])},{e["weight"]:g}' for e in evs]
-    ws: dict[date, dict] = {}
+    fx = [f'{x["ccy"]},{d.strftime(date_format)},{x["name"]},{x["weight"]:g}'
+          for d, x in sorted(_one_per_day(evs, False).items())]
+    moved = []
     for e in evs:
         if abs(e["weight"]) < 1e-12:               # a weight file: a zero adds nothing
             continue
-        d = e["date"] - timedelta(days=1)
+        d = e["date"] - timedelta(days=1)          # the business day before
         while d.weekday() >= 5:
             d -= timedelta(days=1)
-        if d < today:
-            continue
-        x = ws.get(d)
-        if x is None:
-            ws[d] = {"ccy": e["ccy"], "name": f'{e["ccy"]} {e["name"]}', "weight": e["weight"]}
-        else:                    # as in the macro: renamed when the new event outweighs the running total
-            if x["weight"] < e["weight"]:
-                x.update(ccy=e["ccy"], name=f'{e["ccy"]} {e["name"]}')
-            x["weight"] += e["weight"]
+        if d >= today:
+            moved.append(dict(e, date=d))
     out_ws = []
-    for d, x in sorted(ws.items()):
+    for d, x in sorted(_one_per_day(moved, True).items()):
         base = 1.0
         for i, c in enumerate((c1, c2), start=1):
             if d in holidays.get(c, ()):
                 base *= weights[f"holiday{i}"]
         w = (x["weight"] + base) / base if base else x["weight"]
-        out_ws.append(f'{x["ccy"]},{d.strftime(date_format)},{fa_name(x["name"])},{w:g}')
+        out_ws.append(f'{x["ccy"]},{d.strftime(date_format)},{x["name"]},{w:g}')
     return fx, out_ws
 
 
