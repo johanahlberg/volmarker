@@ -715,6 +715,16 @@ class TestEventDefaults(unittest.TestCase):
         kept = default_events("USDJPY", cal, self.RULES, holidays=hol)
         self.assertEqual(kept[0]["date"], "2026-10-29")
 
+    def test_other_euro_countries_not_matched(self):
+        """A euro-area rule doesn't pick up the same release of a member country (LV CPI YoY)."""
+        from volmarker.calendar import rule_weight
+        rules = [{"ccy": "EUR", "event": "CPI YoY", "weight": 0.3}]
+        ez = {"ccy": "EUR", "desc": "CPI YoY", "event": "CPI YoY", "ticker": "ECCPEMUY Index"}
+        lv = {"ccy": "EUR", "desc": "LV CPI YoY", "event": "CPI YoY", "ticker": "LACPIYOY Index"}
+        self.assertEqual(rule_weight(ez, rules), 0.3)
+        self.assertIsNone(rule_weight(lv, rules))
+        self.assertEqual(rule_weight(lv, [{"ccy": "EUR", "event": "lv cpi yoy", "weight": 0.1}]), 0.1)
+
     def test_weekday_cut(self):
         from volmarker.calendar import expiry_for
         tlv = {"tz": "Asia/Jerusalem", "time": "15:00", "times": {"Fri": "12:00"}}

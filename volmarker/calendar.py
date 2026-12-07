@@ -251,14 +251,16 @@ def expiry_for(ev: dict, ccys: tuple[str, str], holidays: dict[str, set], cut: d
 
 def rule_weight(ev: dict, rules: list[dict]) -> float | None:
     """Weight of a calendar event on the desk's list of relevant events, or None.
-    A rule matches on its ticker, or on the event name (case-insensitive)."""
-    name, raw, ticker = ev["desc"].lower(), (ev.get("event") or "").lower(), (ev.get("ticker") or "").lower()
+    A rule matches on its ticker, or on the event's desk name (case-insensitive).
+    Not on the bare Bloomberg name: "CPI YoY" for EUR is the euro area's, and
+    must not pick up "LV CPI YoY" or "GE CPI YoY" from the same export."""
+    name, ticker = ev["desc"].lower(), (ev.get("ticker") or "").lower()
     ws = []
     for r in rules:
         if (r.get("ccy") or "").strip("*") not in ("", ev["ccy"]):
             continue
         rt, rn = (r.get("ticker") or "").strip().lower(), (r.get("event") or "").strip().lower()
-        if (rt and rt == ticker) or (rn and rn in (name, raw)):
+        if (rt and rt == ticker) or (rn and rn == name):
             ws.append(float(r["weight"]))
     return max(ws) if ws else None
 
