@@ -1727,6 +1727,16 @@ function wireWeights() {
     app.draft.weights.events = (app.draft.weights.events || []).filter((x) => x.date >= today);
     changed(); renderEvents();
   });
+  // back to the calendar events with the desk default weights: the pair's own (manual, calibrated, deleted) events go
+  $("#ev-reset").onclick = () => {
+    const w = app.draft.weights, n = (w.events || []).length;
+    if (!n && useDefaults()) { showBanner("The events are already the calendar's with the desk default weights.", [["OK", () => hideBanner()]]); return; }
+    if (n && !window.confirm(`Reset the events of ${app.current} to the calendar with the desk default weights? ` +
+      `This removes the pair's ${n} own or calibrated event(s) from the draft. Discard undoes it until you publish.`)) return;
+    w.events = []; w.use_defaults = true;
+    $("#ev-usedef").checked = true;
+    changed(); renderEvents();
+  };
   // a new event starts empty, on top: date, currency, description and weight all typed (nothing to forget to change)
   $("#ev-add").onclick = () => {
     const ev = { date: "", desc: "", weight: null, ccy: "" };
@@ -1739,6 +1749,35 @@ function wireWeights() {
     const done = () => !!(ev.desc || "").trim() && /^\d{4}-\d{2}-\d{2}$/.test(ev.date || "") && !!ev.ccy && ev.weight != null && ev.weight !== "";
     return ev && evPending.has(ev) && { release: () => done() && evPending.delete(ev) };
   }, renderEvents);
+  // keyboard: ↑ ↓ to the same field in the row above / below, ← → to the previous / next field (from a text field
+  // when the caret is at its edge or all is selected), Enter accepts and goes to the weight on the row below
+  // (on a new row: to its next field first, so date → currency → description → weight)
+  $("#events").addEventListener("keydown", (e) => {
+    const el = e.target; if (!el.matches("input.ev, select.ev") || e.altKey || e.ctrlKey || e.metaKey) return;
+    const rows = [...$$("#events tbody tr")], tr = el.closest("tr"), r = rows.indexOf(tr);
+    const fields = (row) => row ? [...row.querySelectorAll("input.ev, select.ev")] : [];
+    const own = fields(tr), c = own.indexOf(el);
+    const vertical = (dir, k) => {      // the nearest row above / below that has field k
+      for (let j = r + dir; j >= 0 && j < rows.length; j += dir) {
+        const x = rows[j].querySelector(`[data-k="${k}"]`);
+        if (x) return x;
+      }
+      return null;
+    };
+    const isText = el.tagName === "INPUT", len = isText ? el.value.length : 0;
+    const all = isText && el.selectionStart === 0 && el.selectionEnd === len;
+    let to = null;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") to = vertical(e.key === "ArrowUp" ? -1 : 1, el.dataset.k);
+    else if (e.key === "ArrowLeft" && (!isText || all || (el.selectionStart === 0 && el.selectionEnd === 0))) to = own[c - 1];
+    else if (e.key === "ArrowRight" && (!isText || all || (el.selectionStart === len && el.selectionEnd === len))) to = own[c + 1];
+    else if (e.key === "Enter") {
+      to = tr.classList.contains("newrow") && el.dataset.k !== "weight" ? own[c + 1] : vertical(1, "weight");
+      if (!to) { e.preventDefault(); el.blur(); el.focus(); el.select?.(); return; }      // last row: accept, stay
+    } else return;
+    if (!to) { if (e.key.startsWith("Arrow") && !isText) e.preventDefault(); return; }
+    e.preventDefault();
+    to.focus(); to.select?.();          // leaving the field accepts it (change), the table keeps the focus here
+  });
   // test dates
   $("#td-add").onclick = () => { const v = $("#td-date").value; if (v && v > isoToday()) setTestDates([...testDates(), v]); };
   $("#td-date").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#td-add").click(); });

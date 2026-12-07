@@ -322,7 +322,9 @@
   <li>Past events are removed from the pair every morning (the leader app does it, after saving the day's weights in the analysis history). <b>Remove past</b> does it straight away.</li>
   <li>Hover over a release time to see how it maps to the expiry: the release in the cut's time zone (24-hour clock), before or after the cut, and any weekend it rolls over.</li>
   <li>Several events of one currency on one expiry add up; hover over the <b>Σ</b> for the breakdown.</li>
+  <li>Keyboard: <kbd>↑</kbd> <kbd>↓</kbd> move to the same field on the row above or below, <kbd>←</kbd> <kbd>→</kbd> to the previous or next field (in a text field once the caret is at its start or end, or all of it is selected). <kbd>Enter</kbd> accepts what you typed and jumps to the weight on the next row, so you can go down the weights typing and pressing Enter. On a new row, <kbd>Enter</kbd> goes through date, currency, description and weight first.</li>
   <li>Untick <b>Desk defaults</b> to ignore the desk's list for this pair.</li>
+  <li><b>Reset</b> puts the table back to the calendar's events (the Bloomberg imports and manual events) with the desk default weights: it removes the pair's own, overridden, deleted and calibrated events and ticks Desk defaults again. It changes the draft only: <b>Discard</b> undoes it, <b>Publish</b> keeps it.</li>
 </ul>
 <div class="tip"><b>Which expiry does an event weigh on?</b> The first weekday whose expiry cut comes after the release. Options expire on holidays too; only Saturdays and Sundays are no expiry. With the New York 10:00 cut, FOMC at 14:00 New York on Wednesday weighs on Thursday, while the ECB at 14:15 Frankfurt (08:15 New York) weighs on the same day. A holiday doesn't move it: a EUR event at 08:00 on 11 Nov 2026 (a USD holiday) weighs on the 11th, for EURUSD too.</div>
 
@@ -330,11 +332,11 @@
 <figure><img src="shots/wt-test.png" alt="Test dates"></figure>
 <p>Type your own expiry dates to see the interpolated ATM, calendar and weighted days and the forward vol, live as you edit weights or marks. <b>+ Event dates</b> adds each upcoming event's expiry and the weekday before and after it; <b>Add range</b> adds every weekday between two dates. Pillar expiries are tagged (<span class="tag">ON</span>, <span class="tag">1M</span>, …).</p>
 <p><b>Ext bid / Ext offer</b> take ATM quotes from an outside platform, for example a bank's single-dealer tool for events months ahead. Type bid, <kbd>Tab</kbd>, offer, <kbd>Enter</kbd> to jump to the next date's bid. <i>vs mid</i> shows our level against theirs and <i>Ext fwd</i> their forward vol.</p>
-<p><b>Calibrate to quotes</b> makes our ATM follow the external quotes at a shift: on quoted pillars the shift is your mark minus their mid, and in between the event weights are set so that our ATM lands on their mid plus the shift. With <b>No negative weights</b> ticked (the default) it is a best fit that ignores rounding in the quotes; untick it for an exact fit. Each day's weight is split half to each of the pair's two currencies, so the Events table keeps a row per currency. Review the weights, then publish.</p>
+<p><b>Calibrate to quotes</b> makes our ATM follow the external quotes at a shift: on quoted pillars the shift is your mark minus their mid, and in between the event weights are set so that our ATM lands on their mid plus the shift. With <b>No negative weights</b> ticked (the default) it is a best fit that ignores rounding in the quotes; untick it for an exact fit. A day with an event in only one currency puts the whole weight on that currency; with events in both (or neither) it is split half to each, so the Events table keeps a row per currency. Each part is named after that currency's own event, never the other currency's, and <i>Dummy</i> on a day without events. Review the weights, then publish.</p>
 
 <h3>Market dailies</h3>
 <figure><img src="shots/wt-dailies.png" alt="Market dailies"></figure>
-<p>The FMD dailies (1D–14D) against your weights: market forward vol (pink) and yours (blue) per daily expiry. <i>Implied event</i> is the event weight the market prices on that day. <b>Calibrate event weights to dailies</b> writes those implied weights into your draft, half to each currency, keeping the weekend and holiday factors.</p>
+<p>The FMD dailies (1D–14D) against your weights: market forward vol (pink) and yours (blue) per daily expiry. <i>Implied event</i> is the event weight the market prices on that day. <b>Calibrate event weights to dailies</b> writes those implied weights into your draft: all on the currency with the event when only one has one, otherwise half to each (named after that currency's own event, or <i>FMD daily</i>), keeping the weekend and holiday factors.</p>
 
 <h3>The next six months</h3>
 <figure><img src="shots/wt-curve.png" alt="Interpolated ATM curve"></figure>
@@ -514,6 +516,7 @@
   <tr><td><kbd>Tab</kbd></td><td>Next column</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Undo the cell's edit; a second <kbd>Esc</kbd> restores the published value</td></tr>
   <tr><td><kbd>M</kbd></td><td>Market mid into the ATM, RR or BF cell</td></tr>
+  <tr><td><kbd>Enter</kbd> · arrows in Events</td><td>Accept and go to the weight below · move between the fields</td></tr>
   <tr><td><kbd>Tab</kbd> / <kbd>Enter</kbd> in Ext bid/offer</td><td>Bid → offer → next date's bid</td></tr>
 </table>
 

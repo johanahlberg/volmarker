@@ -310,6 +310,7 @@ class Service:
             if ev["ccy"] in ccys and (ev.get("source") == "manual" or rule_weight(ev, rules) is not None):
                 d = expiry_for(ev, ccys, holidays, self.cut_of(rec)).isoformat()
                 cal.setdefault(d, []).append(ev["desc"])
+        cal_ccy = self._cal_names(pair, rec, cal_events, holidays)
         n_by_date: dict = {}
         for n, d in sorted(dd.items()):
             n_by_date.setdefault(d, []).append(n)       # e.g. 6D-8D over a weekend share Monday's expiry
@@ -331,19 +332,28 @@ class Service:
                 "labels": _labels([e.get("desc", "") for e in cur_events.get(iso, [])], cal.get(iso, [])),
             })
             prev_d, prev_tv = d, tv
-        events = []
-        for ev in res["events"]:
-            names = _labels([e.get("desc") for e in cur_events.get(ev["date"], [])], cal.get(ev["date"], []))
-            events.append({"date": ev["date"], "desc": names[0] if names else "FMD daily", "weight": ev["weight"]})
+        # one weight per day; split_by_ccy names each currency's half after that currency's events only
+        events = [{"date": ev["date"], "desc": "FMD daily", "weight": ev["weight"]} for ev in res["events"]]
         # a default event inside the window that the market doesn't price is switched off (weight 0)
         window = (today.isoformat(), max(vols).isoformat())
         implied = {e["date"] for e in events}
         for ev in eff["events"]:
             if ev.get("source") == "default" and window[0] < ev["date"] <= window[1] and ev["date"] not in implied:
                 events.append({"date": ev["date"], "ccy": ev.get("ccy"), "desc": ev["desc"], "weight": 0.0})
-        events = split_by_ccy(events, eff["events"], split_pair(pair))   # half to each currency
+        events = split_by_ccy(events, eff["events"], split_pair(pair), cal_ccy)   # half to each currency
         return {"rows": rows, "events": events, "warnings": res["warnings"], "basis": basis,
                 "window_end": max(vols).isoformat() if vols else None, "feed": m["feed"]}
+
+    def _cal_names(self, pair: str, rec: dict | None, cal_events: list[dict], holidays: dict) -> dict:
+        """{(expiry, ccy): ["USD FOMC ...", ...]}: the pair's manual and relevant calendar
+        events per currency, biggest weight first, to name each currency's half of a split weight."""
+        ccys, rules, out = split_pair(pair), self.store.load_event_defaults()["rows"], {}
+        for ev in cal_events:
+            w = rule_weight(ev, rules)
+            if ev["ccy"] in ccys and (ev.get("source") == "manual" or w is not None):
+                d = expiry_for(ev, ccys, holidays, self.cut_of(rec)).isoformat()
+                out.setdefault((d, ev["ccy"]), []).append((w or 0, f"{ev['ccy']} {ev['desc']}"))
+        return {k: [n for _, n in sorted(v, key=lambda x: -x[0])] for k, v in out.items()}
 
     # ---- event weights: desk defaults, curve, test dates ---------------
     def cut_of(self, rec: dict | None) -> dict:
@@ -651,7 +661,9 @@ class Service:
         w = self.effective_weights(pair, rec.get("weights"), cal, holidays, rec)
         out = calibrate_to_quotes(pair, _atms(rec), date.today(),
                                   mids, w, holidays, floor=floor)
-        out["events"] = split_by_ccy(out["events"], w["events"], split_pair(pair))   # half to each currency
+        # half to each currency, each named after its own events only ("Dummy" when it has none)
+        out["events"] = split_by_ccy([dict(e, desc="Dummy") for e in out["events"]], w["events"], split_pair(pair),
+                                     self._cal_names(pair, rec, cal, holidays))
         return out
 
     def poll_market(self, notify: bool = True) -> None:

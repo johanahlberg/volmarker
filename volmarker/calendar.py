@@ -329,11 +329,16 @@ def effective_events(pair_events: list[dict], defaults: list[dict]) -> list[dict
     return sorted(out, key=lambda e: e["date"])
 
 
-def split_by_ccy(events: list[dict], day_events: list[dict], ccys: tuple[str, str]) -> list[dict]:
-    """Calibrated weights (one per day) onto the pair's two currencies, half each,
-    so the Events table keeps a row per currency. Each half is named after that
-    currency's event on the day, or the calibrated event's name when it has none.
-    day_events: the pair's effective events."""
+def split_by_ccy(events: list[dict], day_events: list[dict], ccys: tuple[str, str],
+                 cal_names: dict[tuple[str, str], list[str]] | None = None) -> list[dict]:
+    """Calibrated weights (one per day) onto the pair's currencies. A day with an
+    event in only one currency gets the whole weight on that currency; with
+    events in both, or in neither, half each, so the Events table keeps a row
+    per currency. Each part is named after that currency's own event on the day:
+    its relevant calendar events (cal_names[(date, ccy)], biggest first), else
+    its effective event, never after the other currency's; with none, the
+    calibrated event's name ("FMD daily", "Dummy"). Placeholder names left by an
+    earlier calibration don't count as an event."""
     by_day: dict[str, dict[str, dict]] = {}
     for e in day_events:
         if e.get("ccy"):
@@ -346,10 +351,22 @@ def split_by_ccy(events: list[dict], day_events: list[dict], ccys: tuple[str, st
             out.append(ev)
             continue
         on_day = by_day.get(ev["date"], {})
+        names = {}
         for ccy in ccys:
-            out.append(dict(ev, ccy=ccy, desc=(on_day.get(ccy) or {}).get("desc") or ev.get("desc"),
-                            weight=round(float(ev["weight"]) / 2, 4)))
+            own = (on_day.get(ccy) or {}).get("desc") or ""
+            if any(own.startswith(f"{c} ") for c in ccys if c != ccy) or own in PLACEHOLDER_NAMES:
+                own = ""         # named after the other currency, or a placeholder (an older calibration)
+            names[ccy] = next(iter((cal_names or {}).get((ev["date"], ccy), [])), None) or own
+        with_event = [c for c in ccys if names[c]]
+        to = with_event if len(with_event) == 1 else list(ccys)
+        for ccy in to:
+            out.append(dict(ev, ccy=ccy, desc=names[ccy] or ev.get("desc"),
+                            weight=round(float(ev["weight"]) / len(to), 4)))
     return out
+
+
+# names a calibration gives a weight on a day without events: not events themselves
+PLACEHOLDER_NAMES = {"FMD daily", "Dummy", "External quotes"}
 
 
 def with_defaults(pair: str, weights: dict | None, cal_events: list[dict], defaults: list[dict],
@@ -731,7 +748,7 @@ def calibrate_to_quotes(pair: str, atm_by_tenor: dict[str, float], today: date,
         elif clamp[k] == "high" or x[k] >= hi_x - 1e-6:
             warnings.append(f"{j['from']} → {j['to']}: the quoted jump is too big for the ATM marks around it "
                             f"(check the marked tenors); weight capped at {hi_x:g}")
-        desc = ", ".join(l for l in labels.get(e, []) if l) or "External quotes"
+        desc = ", ".join(l for l in labels.get(e, []) if l) or "Dummy"
         intervals.append({"from": j["from"].isoformat(), "to": j["to"].isoformat(), "date": e.isoformat(),
                           "desc": desc, "ext_fwd": fv_vol(j["target"]), "fwd_before": fv_vol(before[k]),
                           "fwd_after": fv_vol(fwd_var(vs1, j)), "weight_before": round(ev_total.get(e, 0.0), 4),
