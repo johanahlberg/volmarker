@@ -136,7 +136,7 @@ DEFAULT_CONFIG = {
     },
     # event weights: Fenics XML poster and the Front Arena event files (as the Excel weight workbook)
     "weights_export": {
-        "fenics_url": "",          # the pricing server (as in the Excel macro's login form); /xmlposter is appended
+        "fenics_url": "",          # the pricing server (as in the Excel macro's login form); /xmlposter is appended; empty = fmd.xml.url
         "fenics_dir": "exports/weights/fenics",                   # copy of the last message (no password)
         "fa_fx_dir": "exports/weights/FA_FX",
         "fa_ws_dir": "exports/weights/FA_WS",

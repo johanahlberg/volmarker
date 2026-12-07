@@ -141,6 +141,11 @@ class TestWeightsExport(unittest.TestCase):
                          [("USD", "USD FOMC"), ("EUR", "EUR ECB Accounts"), ("USD", "USD NFP")])
         self.assertEqual(got[0]["weight"], 1.0)
 
+    def test_poster_url(self):
+        for u in ("https://fenics.bank/pricing", "https://fenics.bank/pricing/", "https://fenics.bank/pricing/xmlposter",
+                  " https://fenics.bank/pricing/XMLposter/ "):
+            self.assertEqual(wx.poster_url(u), "https://fenics.bank/pricing/xmlposter")
+
     def test_fenics_items(self):
         items = wx.fenics_items("EURUSD", self.W, self.HOL, self.TODAY)
         self.assertEqual([(i["date"].isoformat(), i["type"]) for i in items],
@@ -176,11 +181,14 @@ class TestWeightsExport(unittest.TestCase):
 
     def test_frontarena(self):
         fx, ws = wx.frontarena_lines("EURUSD", self.W, self.HOL, self.TODAY, "%d.%m.%Y")
-        self.assertEqual(fx[0], "USD,29.10.2026,FOMC Rate Decision (Upper Bound),1.4")
+        self.assertEqual(fx[0], "USD,29.10.2026,FOMC Rate Decision Upper Bound,1.4")
         self.assertEqual(len(fx), 4)                    # the weight-0 event too; not in FA_WS
         # FA_WS: the business day before; 16 Nov (Mon) -> Fri 13 Nov, a EUR holiday: (0.2 + 0.4) / 0.4
-        self.assertEqual(ws[0], "USD,28.10.2026,USD FOMC Rate Decision (Upper Bound),2.4")
-        self.assertEqual(ws[-1], f"EUR,13.11.2026,EUR S&P PMI,{(0.2 + 0.4) / 0.4:g}")
+        self.assertEqual(ws[0], "USD,28.10.2026,USD FOMC Rate Decision Upper Bound,2.4")
+        self.assertEqual(ws[-1], f"EUR,13.11.2026,EUR SP PMI,{(0.2 + 0.4) / 0.4:g}")
+        # Front Arena: letters, digits and spaces only, at most 40 characters
+        self.assertEqual(wx.fa_name("GE ZEW Survey (Expectations) & Current, Situation Börse"), "GE ZEW Survey Expectations Current Situa")
+        self.assertTrue(all(len(l.split(",")[2]) <= 40 for l in fx + ws))
 
 
 if __name__ == "__main__":

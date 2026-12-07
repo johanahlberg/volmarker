@@ -412,10 +412,15 @@ class Service:
         fp = weights_export.fingerprint(pair, w, holidays, today)
         return {"version": rec["version"], "fingerprint": fp, "last": last,
                 "changed": not last or not last.get("ok") or last.get("fingerprint") != fp,
-                "url": cfg["fenics_url"], "fenics": [dict(e, date=e["date"].isoformat()) for e in items],
+                "url": weights_export.poster_url(self._fenics_server()) if self._fenics_server() else "", "fenics": [dict(e, date=e["date"].isoformat()) for e in items],
                 "copies": copies,
                 "fa_fx": fx, "fa_ws": ws, "weekdays": w["weekdays"],
                 "holiday1": w["holiday1"], "holiday2": w["holiday2"]}
+
+    def _fenics_server(self) -> str:
+        """Where event weights go: weights_export.fenics_url, else the FMD feed's server (fmd.xml.url)."""
+        cfg = self.store.config()
+        return (cfg["weights_export"].get("fenics_url") or ((cfg.get("fmd") or {}).get("xml") or {}).get("url") or "").strip()
 
     def send_weights(self, pair: str, username: str, password: str) -> dict:
         """Write the Front Arena event files and post the weights to Fenics
@@ -446,8 +451,9 @@ class Service:
             sends.append((name, xml))
         shown = hide(sends[0][1])
         response = ""
-        if not cfg["fenics_url"]:
-            entry["error"] = "No Fenics server set (config.json: weights_export.fenics_url)"
+        server = self._fenics_server()
+        if not server:
+            entry["error"] = "No Fenics server set (config.json: weights_export.fenics_url or fmd.xml.url)"
         elif not username or not password:
             entry["error"] = "Fenics user and password needed"
         else:
@@ -455,10 +461,14 @@ class Service:
             for name, xml in sends:
                 label = "" if name == pair else f"{name}: "
                 try:
-                    r = weights_export.post(cfg["fenics_url"], xml)
+                    r = weights_export.post(server, xml)
                 except OSError as e:
                     entry["fenics"] = False
-                    entry["error"] = f"{label}Could not reach Fenics: {e}"
+                    entry["error"] = f"{label}Could not reach Fenics at {weights_export.poster_url(server)}: {e}"
+                    fmd = (self.store.config().get("fmd") or {}).get("xml", {}).get("url") or ""
+                    if fmd and weights_export.poster_url(fmd) != weights_export.poster_url(server):
+                        entry["error"] += (f". The FMD feed uses {weights_export.poster_url(fmd)}: "
+                                           "set weights_export.fenics_url to the same server, or leave it empty to use it")
                     break
                 response += (f"--- {name} ---\n" if copies else "") + r
                 if "error" in r.lower():

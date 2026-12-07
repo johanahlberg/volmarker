@@ -1630,7 +1630,7 @@ function renderWeightsExport() {
     (x.copies?.length ? ` · also sent as ${x.copies.join(", ")}` : "");
   if (!$("#wx-user").value) $("#wx-user").value = fenicsUserDefault();
   $("#wx-send").disabled = app.dirty;
-  $("#wx-send").title = app.dirty ? "Publish first: the published version is sent" : `POST to ${x.url}/xmlposter`;
+  $("#wx-send").title = app.dirty ? "Publish first: the published version is sent" : (x.url ? `POST to ${x.url}` : "No Fenics server set in config.json");
   $("#wx-table").innerHTML = `<thead><tr><th class="tn">Expiry</th><th class="tn">Ccy</th><th class="tn">Type</th><th class="tn">Event</th><th>Weight</th><th>Sent value</th></tr></thead><tbody>` +
     `<tr><td class="tn" colspan="4">Weekdays Mon–Sun · holiday ${app.current.slice(0, 3)} / ${app.current.slice(3)}</td><td colspan="2">${x.weekdays.map((v) => fmt(v, 2)).join(" ")} · ${fmt(x.holiday1, 2)} / ${fmt(x.holiday2, 2)}</td></tr>` +
     x.fenics.map((e) => `<tr><td class="tn">${e.date}</td><td class="tn">${e.ccy}</td><td class="tn">${e.type}</td><td class="tn">${esc(e.name)}</td><td>${fmt(e.weight, 3)}</td><td>${fmt(e.value, 4)}</td></tr>`).join("") + "</tbody>";

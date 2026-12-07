@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -162,13 +163,24 @@ def fenics_xml(pair: str, weights: dict, holidays: dict[str, set], today: date,
     return "\r\n".join(L) + "\r\n"
 
 
+FA_NAME_LEN = 40
+
+
+def fa_name(name: str) -> str:
+    """An event description as Front Arena takes it: letters, digits and spaces only
+    (accents dropped, "(", ")", "&", commas ... left out), at most 40 characters."""
+    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    plain = " ".join(re.sub(r"[^A-Za-z0-9 ]+", "", plain).split())
+    return plain[:FA_NAME_LEN].rstrip()
+
+
 def frontarena_lines(pair: str, weights: dict, holidays: dict[str, set], today: date,
                      date_format: str, fa_ccy: dict | None = None) -> tuple[list[str], list[str]]:
     """(FA_FX lines, FA_WS lines); currencies in Front Arena's codes (fa_ccy, e.g. CNH -> CNY)"""
     c1, c2 = split_pair(pair)
     fa = lambda c: (fa_ccy or {}).get(c, c)
     evs = [dict(e, ccy=fa(e["ccy"])) for e in _events(pair, weights, today)]
-    fx = [f'{e["ccy"]},{e["date"].strftime(date_format)},{e["name"]},{e["weight"]:g}' for e in evs]
+    fx = [f'{e["ccy"]},{e["date"].strftime(date_format)},{fa_name(e["name"])},{e["weight"]:g}' for e in evs]
     ws: dict[date, dict] = {}
     for e in evs:
         if abs(e["weight"]) < 1e-12:               # a weight file: a zero adds nothing
@@ -192,7 +204,7 @@ def frontarena_lines(pair: str, weights: dict, holidays: dict[str, set], today: 
             if d in holidays.get(c, ()):
                 base *= weights[f"holiday{i}"]
         w = (x["weight"] + base) / base if base else x["weight"]
-        out_ws.append(f'{x["ccy"]},{d.strftime(date_format)},{x["name"]},{w:g}')
+        out_ws.append(f'{x["ccy"]},{d.strftime(date_format)},{fa_name(x["name"])},{w:g}')
     return fx, out_ws
 
 
@@ -204,10 +216,18 @@ def fingerprint(pair: str, weights: dict, holidays: dict[str, set], today: date)
     return hashlib.sha1(blob.encode()).hexdigest()[:12]
 
 
+def poster_url(server: str) -> str:
+    """<server>/xmlposter, also when the setting already ends in /xmlposter (copied from a browser)."""
+    u = (server or "").strip().rstrip("/")
+    if u.lower().endswith("/xmlposter"):
+        u = u[: -len("/xmlposter")]
+    return u + "/xmlposter"
+
+
 def post(url: str, xml: str, timeout: float = 20) -> str:
     """POST the message the way the Excel macro does: form field xml=..."""
     body = ("xml=" + urllib.parse.quote_plus(xml)).encode("ascii")
-    req = urllib.request.Request(url.rstrip("/") + "/xmlposter", data=body, method="POST",
+    req = urllib.request.Request(poster_url(url), data=body, method="POST",
                                  headers={"Content-Type": "application/x-www-form-urlencoded"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
