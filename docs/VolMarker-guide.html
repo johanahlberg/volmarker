@@ -168,6 +168,7 @@
   <li>Click a cell and type. Nothing is sent until you <b>Publish</b>; until then you are editing your own <i>draft</i>.</li>
   <li><kbd>Enter</kbd>, <kbd>↓</kbd> and <kbd>↑</kbd> move between tenors; <kbd>Tab</kbd> moves across.</li>
   <li><kbd>Esc</kbd> restores the value the cell had when you entered it. A second <kbd>Esc</kbd> goes back to the published value.</li>
+  <li><kbd>M</kbd> in an ATM, RR or BF cell sets it to the market mid shown under it (the same as clicking the quote).</li>
   <li>Linked cells update as you type: the 10D quote or factor, the correlation on a derived pair, the spread to a parent.</li>
 </ul>
 
@@ -351,7 +352,7 @@
 <p>At the bottom of the Event weights tab. It is shared by all pairs.</p>
 <ul>
   <li><b>Import Bloomberg calendar…</b> takes an ECO export saved as .xlsx (one file per currency or region). Tick the relevant events, set their default weight and import. A new import replaces the previous one for that currency.</li>
-  <li><b>Relevant events</b> is the desk's list. Only events on it get a weight. An event matches on its Bloomberg ticker or its name. The list shows the selected pair's currencies; tick <b>All currencies</b> to see everything. Sorted by weight.</li>
+  <li><b>Relevant events</b> is the desk's list. Only events on it get a weight. An event matches on its Bloomberg ticker or its full name. Releases of a member country in a regional export carry its country code (<i>GE IFO Business Climate</i>, <i>LV CPI YoY</i>), so euro-area <i>CPI YoY</i> on the list doesn't pull in Latvia's or Germany's; add a country's release under its full name if you want it. The list shows the selected pair's currencies; tick <b>All currencies</b> to see everything. Sorted by weight.</li>
   <li><b>+ Event</b> adds an event to the list: an empty row at the top. Type the currency (<code>*</code> for any), the name and the weight; <b>Save list</b> stops until they are filled in. The row stays at the top until then. <b>Save list</b> applies it to every pair straight away.</li>
 </ul>
 
@@ -512,6 +513,7 @@
   <tr><td><kbd>Enter</kbd> · <kbd>↓</kbd> · <kbd>↑</kbd></td><td>Next or previous tenor in the grid</td></tr>
   <tr><td><kbd>Tab</kbd></td><td>Next column</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Undo the cell's edit; a second <kbd>Esc</kbd> restores the published value</td></tr>
+  <tr><td><kbd>M</kbd></td><td>Market mid into the ATM, RR or BF cell</td></tr>
   <tr><td><kbd>Tab</kbd> / <kbd>Enter</kbd> in Ext bid/offer</td><td>Bid → offer → next date's bid</td></tr>
 </table>
 

@@ -950,7 +950,7 @@ function renderMarket() {
       (q.age_min != null ? ` · ${age(q.age_min)} old` : "") + (q.alt_atm ? ` · *other ATM convention than ${app.draft.atm_type}` : "") +
       (side ? `\nYour mark is ${side}` : "") +
       (al ? `\nALERT since ${localTime(al.since)}: published ${fmt(sg * al.value, 2)} vs FMD ${fmt(sg * al.mkt, 2)} (${sg * al.dev > 0 ? "+" : ""}${fmt(sg * al.dev, 2)}, tol ${fmt(al.tol, 2)})` : "") +
-      (app.draft.follow_market ? "" : "\nClick to set the draft to the broker mid");
+      (app.draft.follow_market ? "" : "\nClick, or press M in the cell, to set the draft to the broker mid");
   }
 }
 function setFromMarket(t, m, v, force = false) {
@@ -2363,6 +2363,19 @@ function wire() {
     const el = e.target; if (!el.matches("input.cell")) return;
     if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); moveFocus(el, 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); moveFocus(el, -1); }
+    else if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // M: the market mid into this cell (ATM, RR, BF), as clicking the quote under it
+      e.preventDefault();
+      const t = el.dataset.t, f = el.dataset.f;
+      if (!isMark(f)) return;
+      if (followBlock()) return;
+      const q = mktQuote(t, f);
+      if (!q || q.mid == null) { showBanner(`No market quote for ${t} ${f.toUpperCase()}.`, [["OK", () => hideBanner()]]); return; }
+      setFromMarket(t, f, q.mid);
+      const col = visibleCols().find((c) => c.f === f), v = app.draft.tenors[t][f];
+      el.value = col?.skew && !v ? "" : fmt(v == null ? v : rrSign(f) * v, col?.dp ?? 3);
+      el.select(); changed(); renderGrid();
+    }
     else if (e.key === "Escape") {
       // first Esc restores the value the cell had on entry, a second the published value
       const t = el.dataset.t, f = el.dataset.f, row = app.draft.tenors[t];
