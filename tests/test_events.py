@@ -111,6 +111,37 @@ class TestFenicsCurrencyCalendar(unittest.TestCase):
             ("2026-11-13", "USD", "Fed talk", 0.1),
             ("2026-11-13", "CNH", "USD Claims (TOK)", 0.2)])
 
+    def test_moved_event_of_the_unaligned_ccy_stays_under_it(self):
+        # USDTRY on LDN (12:00 London): TRY's repo rate after the cut moves to Friday, and stays a TRY
+        # event under its own name, never USD's; a moved USD release goes under TRY, labelled
+        from volmarker.weights_export import fenics_items
+        cal = [{"ccy": "TRY", "desc": "One-Week Repo Rate", "date": "2026-12-10", "ts": "2026-12-10T12:30+00:00"},
+               {"ccy": "USD", "desc": "Claims", "date": "2026-12-10", "ts": "2026-12-10T13:30+00:00"}]
+        rules = [{"ccy": "TRY", "event": "One-Week Repo Rate", "weight": 0.5}, {"ccy": "USD", "event": "Claims", "weight": 0.2}]
+        w = with_defaults("USDTRY", {"events": []}, cal, rules, {}, {"tz": "Europe/London", "time": "12:00"})
+        w["cut"] = "LDN"
+        got = [(e["date"].isoformat(), e["ccy"], e["name"], round(e["value"], 6)) for e in fenics_items("USDTRY", w, {}, date(2026, 12, 1))]
+        self.assertEqual(got, [("2026-12-11", "TRY", "One-Week Repo Rate + USD Claims (LDN)", 0.7)])
+        self.assertFalse([x for x in got if x[1] == "USD"])
+
+    def test_unaligned_ccy(self):
+        from volmarker.weights_export import unaligned_ccy
+        # the non-G10 one
+        self.assertEqual([unaligned_ccy(p) for p in ("USDCNH", "USDTRY", "EURTRY", "TRYCHF")], ["CNH", "TRY", "TRY", "TRY"])
+        # both or neither G10: the non-USD one, else the second
+        self.assertEqual([unaligned_ccy(p) for p in ("AUDUSD", "USDJPY", "EURGBP", "TRYCNH")], ["AUD", "JPY", "GBP", "CNH"])
+
+    def test_trychf_moved_events_go_to_try(self):
+        # TRYCHF on LDN: a moved CHF release goes under TRY, labelled; TRY's own stays TRY's
+        from volmarker.weights_export import fenics_items
+        cal = [{"ccy": "TRY", "desc": "One-Week Repo Rate", "date": "2026-12-10", "ts": "2026-12-10T12:30+00:00"},
+               {"ccy": "CHF", "desc": "SNB Rate", "date": "2026-12-10", "ts": "2026-12-10T13:30+00:00"}]   # after 12:00 London
+        rules = [{"ccy": "TRY", "event": "One-Week Repo Rate", "weight": 0.5}, {"ccy": "CHF", "event": "SNB Rate", "weight": 0.8}]
+        w = with_defaults("TRYCHF", {"events": []}, cal, rules, {}, {"tz": "Europe/London", "time": "12:00"})
+        w["cut"] = "LDN"
+        got = [(e["date"].isoformat(), e["ccy"], e["name"], round(e["value"], 6)) for e in fenics_items("TRYCHF", w, {}, date(2026, 12, 1))]
+        self.assertEqual(got, [("2026-12-11", "TRY", "One-Week Repo Rate + CHF SNB Rate (LDN)", 1.3)])
+
     def test_switched_off(self):
         from volmarker.weights_export import fenics_items
         w = with_defaults("USDCNH", {}, self.CAL, self.RULES, {}, TOK)

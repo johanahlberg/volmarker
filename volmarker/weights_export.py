@@ -22,8 +22,11 @@ Fenics shows the events in a calendar per currency, not per pair. A pair on anot
 cut than the desk's standard NYC (e.g. USDCNH on TOK) has some events on a later
 expiry than the NYC pairs, so the same USD event would be listed on two days. In the
 Fenics message, the share of the weight that the pair's cut moves is therefore filed
-under the pair's other currency, named "<CCY> <event> (<cut>)", e.g. "USD Change in
-Nonfarm Payrolls (TOK)" under CNH. The weights are unchanged; Front Arena is per pair
+under the pair's unaligned currency (the non-G10 one: TRY in USDTRY and TRYCHF, CNH in
+USDCNH; if both or neither are, the non-USD one), named
+"<CCY> <event> (<cut>)", e.g. "USD Change in Nonfarm Payrolls (TOK)" under CNH. A moved
+event of the unaligned currency itself (TRY's repo rate on USDTRY, LDN) stays under
+that currency with its own name; nothing moved ever goes to USD's calendar. The weights are unchanged; Front Arena is per pair
 and gets the events as they are. Config weights_export.cut_events_other_ccy = false
 switches this off (should Fenics handle cuts itself one day).
 """
@@ -83,12 +86,28 @@ def fenics_items(pair: str, weights: dict, holidays: dict[str, set], today: date
     return out
 
 
+G10 = {"USD", "EUR", "JPY", "GBP", "CHF", "AUD", "NZD", "CAD", "NOK", "SEK", "DKK"}
+
+
+def unaligned_ccy(pair: str) -> str:
+    """The currency a pair on another cut than NYC is on that cut for, whose Fenics calendar
+    may follow the cut; the other one keeps the NYC calendar. The non-G10 one (TRY in USDTRY,
+    EURTRY and TRYCHF; CNH in USDCNH); if both or neither are, the non-USD one, else the second."""
+    c1, c2 = split_pair(pair)
+    for pool in ([c for c in (c1, c2) if c not in G10], [c for c in (c1, c2) if c != "USD"]):
+        if len(pool) == 1:
+            return pool[0]
+    return c2
+
+
 def _currency_calendar(pair: str, events: list[dict], cut: str) -> list[dict]:
     """The events as Fenics' per-currency calendar should list them: the share of an
     event's weight that the pair's cut moves off the NYC expiry goes under the pair's
-    other currency (in proportion to the default weights of the moved releases), merged
-    with what that currency already has on the day."""
+    unaligned currency (in proportion to the default weights of the moved releases), merged
+    with what that currency already has on the day. A moved event of the unaligned currency
+    itself stays where it is, under its own name: never in the aligned currency's calendar."""
     c1, c2 = split_pair(pair)
+    target = unaligned_ccy(pair)
     strip = lambda s: re.sub(r" \+\d+$", "", s or "")
     by: dict[tuple, dict] = {}
     def add(d, ccy, name, w):
@@ -101,7 +120,7 @@ def _currency_calendar(pair: str, events: list[dict], cut: str) -> list[dict]:
     later = []                     # the moved shares, after the day's own events (named first)
     for e in events:
         moved = [p for p in e["parts"] if p.get("moved")]
-        if not moved:
+        if not moved or e["ccy"] == target:
             add(e["date"], e["ccy"], e["name"], e["weight"])
             continue
         kept = [p for p in e["parts"] if not p.get("moved")]
@@ -110,7 +129,7 @@ def _currency_calendar(pair: str, events: list[dict], cut: str) -> list[dict]:
             top = max(kept, key=lambda p: p["weight"])
             add(e["date"], e["ccy"], _name({"desc": top["desc"], "ccy": e["ccy"]}), e["weight"] * (1 - share))
         top = max(moved, key=lambda p: p["weight"])
-        later.append((e["date"], c2 if e["ccy"] == c1 else c1, f'{strip(top["desc"])} ({cut})', e["weight"] * share))
+        later.append((e["date"], target, f'{strip(top["desc"])} ({cut})', e["weight"] * share))
     for x in later:
         add(*x)
     order = {c1: 0, c2: 1}

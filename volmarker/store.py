@@ -143,7 +143,7 @@ DEFAULT_CONFIG = {
         # the macro wrote the PC's regional date format: yyyy-mm-dd on the desk PCs in Oct 2026, dd.mm.yyyy before
         "date_format": "%Y-%m-%d",
         # Fenics' event calendar is per currency: on a pair whose cut is not NYC, an event the cut
-        # moves to another expiry is filed under the pair's other currency (false: as it is)
+        # moves to another expiry is filed under the pair's non-G10 currency (false: as it is)
         "cut_events_other_ccy": True,
     },
     # derived pairs and pairs moving with their parent, after an FMD-driven (or catch-up) move:
