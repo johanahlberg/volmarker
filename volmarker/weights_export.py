@@ -33,8 +33,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from xml.sax.saxutils import escape, quoteattr
@@ -221,10 +223,55 @@ def poster_url(server: str) -> str:
     return u + "/xmlposter"
 
 
+class FenicsRefused(Exception):
+    """Fenics was reached but answered with an HTTP error status; .body is its answer."""
+    def __init__(self, msg: str, body: str = ""):
+        super().__init__(msg)
+        self.body = body
+
+
 def post(url: str, xml: str, timeout: float = 20) -> str:
-    """POST the message the way the Excel macro does: form field xml=..."""
+    """POST the message the way the Excel macro does: form field xml=...
+    Raises FenicsRefused for an HTTP error status, OSError when Fenics cannot be reached."""
     body = ("xml=" + urllib.parse.quote_plus(xml)).encode("ascii")
     req = urllib.request.Request(poster_url(url), data=body, method="POST",
                                  headers={"Content-Type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            text = e.read().decode("utf-8", "replace")
+        except Exception:
+            text = ""
+        raise FenicsRefused(f"HTTP {e.code} {e.reason}" + (f": {_gist(text)}" if text.strip() else ""), text) from e
+
+
+def _gist(text: str, n: int = 200) -> str:
+    """The readable text of an answer (tags stripped), shortened."""
+    t = " ".join(re.sub(r"<[^>]*>", " ", text).split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def response_problem(text: str) -> str | None:
+    """None when Fenics confirmed the weights, else what is wrong with its answer.
+
+    A good answer, as saved in the Excel workbook:
+      <gfi_message ...><body><response name="load_events" function="WEIGHT_FEED" ...>
+        <option name="Response:" value="Weights imported successfully." /></response>...
+    The workbook only looks for "Error" in the answer; here anything but that
+    confirmation is a failure (an empty answer, a login or proxy page, another message)."""
+    t = (text or "").strip()
+    if not t:
+        return "empty answer"
+    try:
+        root = ET.fromstring(t.encode("utf-8"))
+    except ET.ParseError:
+        return f"not a Fenics answer: {_gist(t)}"
+    said = [o.get("value", "") for o in root.iter("option") if (o.get("name") or "").lower().startswith("response")]
+    said_txt = " ".join(s for s in said if s) or _gist(t)
+    if "error" in t.lower():
+        return said_txt
+    confirmed = any(r.get("name") == "load_events" for r in root.iter("response")) and \
+        any("success" in s.lower() for s in said)
+    return None if confirmed else f"no confirmation from Fenics: {said_txt}"

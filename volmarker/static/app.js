@@ -1353,7 +1353,8 @@ function renderEvents() {
   // the day's total over both currencies, in one cell spanning the expiry's rows
   const day = {};
   for (const r of rows) if (!r.pending && r.kind !== "deleted") (day[r.date] ||= []).push(r);
-  $("#events").innerHTML = `<thead><tr><th class="tn" title="Option expiry the event weighs on">Expiry</th><th class="tn">Day</th><th class="tn" title="Release time (${esc(app.me.calendar_tz || "")})">Release</th><th class="tn">Ccy</th><th class="tn">Description</th><th title="Desk default">Default</th><th>Weight</th><th title="All events on this expiry, both currencies: what the day weighs on top of its weekday weight">Day total</th><th></th></tr></thead><tbody>` +
+  $("#events").innerHTML = `<thead><tr><th class="tn" title="Option expiry the event weighs on">Expiry</th><th class="tn">Day</th><th class="tn" title="Release time (${esc(app.me.calendar_tz || "")})">Release</th><th class="tn">Ccy</th><th class="tn">Description</th><th title="Desk default">Default</th><th>Weight</th><th title="All events on this expiry, both currencies: what the day weighs on top of its weekday weight">Day total</th>` +
+    `<th title="Interpolated ATM vol to this expiry (draft)">ATM</th><th title="Overnight forward vol: the vol of this expiry day alone, from the expiry before it (draft)">O/N fwd</th><th></th></tr></thead><tbody>` +
     (rows.length ? rows.map((r, k) => {
       const i = r.idx ? r.idx[0] : "", extra = r.idx ? r.idx.slice(1).join(",") : "";
       const attrs = r.kind === "default" || r.kind === "deleted" ? `data-date="${r.date}" data-ccy="${r.ccy}" data-desc="${esc(r.desc)}"` : `data-i="${i}" data-extra="${extra}"`;
@@ -1378,13 +1379,16 @@ function renderEvents() {
         <td class="muted"${breakdown ? ` title="${esc(breakdown)}"` : ""}>${r.def == null ? "" : fmt(r.def, 2) + (breakdown ? " Σ" : "")}</td>
         ${weight}
         ${dayTotal(r, k)}<td>${act}</td></tr>`;
-    }).join("") : `<tr><td colspan="9" class="muted tn">No upcoming events</td></tr>`) + "</tbody>";
+    }).join("") : `<tr><td colspan="11" class="muted tn">No upcoming events</td></tr>`) + "</tbody>";
+  loadEventVols();
   function dayTotal(r, k) {
-    if (r.pending || r.kind === "deleted") return `<td class="daytot"></td>`;
+    if (r.pending || r.kind === "deleted") return `<td class="daytot"></td><td></td><td></td>`;
     if (k > 0 && !rows[k - 1].pending && rows[k - 1].date === r.date) return "";
     const rs = day[r.date], tot = rs.reduce((s, x) => s + (Number(x.weight) || 0), 0);
     const title = rs.map((x) => `${x.ccy || ""} ${fmt(Number(x.weight) || 0, 2)}`).join(" + ") + ` = ${fmt(tot, 2)}`;
-    return `<td class="daytot${rs.length > 1 ? " multi" : ""}" rowspan="${rs.length}" title="${esc(title)}">${fmt(tot, 2)}</td>`;
+    const span = `rowspan="${rs.length}" data-vdate="${r.date}"`;
+    return `<td class="daytot${rs.length > 1 ? " multi" : ""}" rowspan="${rs.length}" title="${esc(title)}">${fmt(tot, 2)}</td>` +
+      `<td class="evvol" ${span} data-v="atm"></td><td class="evvol" ${span} data-v="on"></td>`;
   }
   const nDef = rows.filter((r) => r.kind === "default").length, nOvr = rows.filter((r) => r.kind === "override").length;
   $("#ev-note").innerHTML = (useDefaults() ? `${nDef} from desk defaults, ${nOvr} overridden. ` +
@@ -1399,10 +1403,30 @@ async function loadDefEvents() {
   } catch { app.defEvents = []; }
   if (app.tab === "weights") renderEvents();
 }
+// interpolated ATM and overnight forward on each event expiry (draft), filled into the Events table in place
+let evvSeq = 0, evvTimer = null;
+function loadEventVols() {
+  clearTimeout(evvTimer);
+  evvTimer = setTimeout(async () => {
+    const pair = app.current, seq = ++evvSeq, today = isoToday();
+    const dates = [...new Set([...$$("#events td.evvol[data-v=atm]")].map((c) => c.dataset.vdate))].filter((d) => d > today).slice(0, MAX_TEST_DATES);
+    if (!pair || !dates.length) return;
+    let rows;
+    try { rows = (await api(`/api/pairs/${pair}/testdates`, { dates, state: app.dirty ? app.draft : null })).rows; }
+    catch { return; }
+    if (seq !== evvSeq || pair !== app.current) return;
+    const by = Object.fromEntries(rows.map((r) => [r.date, r]));
+    for (const c of $$("#events td.evvol")) {
+      const r = by[c.dataset.vdate]; if (!r) continue;
+      if (c.dataset.v === "atm") { c.textContent = fmt(r.atm, 3); c.title = `ATM to ${r.date}${app.dirty ? ` (draft; published ${fmt(r.published, 3)})` : ""}`; }
+      else { c.textContent = fmt(r.on_fwd, 3); c.title = `Forward vol ${r.on_from} → ${r.date}: the vol of this expiry day alone`; }
+    }
+  }, 150);
+}
 let wcTimer = null;
 function weightsCalc(delay = 200) {    // everything on the weights tab that depends on the draft
   clearTimeout(wcTimer);
-  wcTimer = setTimeout(() => { if (app.tab !== "weights" || !app.current) return; loadTestDates(); renderCurve(); loadDailies(); renderWeightsExport(); }, delay);
+  wcTimer = setTimeout(() => { if (app.tab !== "weights" || !app.current) return; loadTestDates(); loadEventVols(); renderCurve(); loadDailies(); renderWeightsExport(); }, delay);
 }
 
 // ---------------------------------------------------------------- test dates
@@ -1670,6 +1694,22 @@ async function saveDefaults() {
   }
 }
 function wireWeights() {
+  // Esc in a field on this tab: back to the value it had when you came into it (as in the vol grid).
+  // Fields that apply as you type (day weights, test quotes) get an input event so the draft follows.
+  const panel = $('[data-panel="weights"]'), onEntry = new WeakMap();
+  const isField = (el) => el.matches?.("input") && (el.type === "text" || !el.getAttribute("type"));
+  panel.addEventListener("focusin", (e) => { if (isField(e.target)) onEntry.set(e.target, e.target.value); });
+  panel.addEventListener("keydown", (e) => {
+    const el = e.target;
+    if (e.key !== "Escape" || !isField(el) || !onEntry.has(el)) return;
+    e.preventDefault();
+    if (el.value !== onEntry.get(el)) {
+      el.value = onEntry.get(el);
+      el.classList.remove("bad");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    el.select();                         // all selected, ready to type over
+  });
   $("#factors").addEventListener("input", (e) => {
     const v = Number(e.target.value); if (!Number.isFinite(v)) return;
     if (e.target.dataset.wd !== undefined) app.draft.weights.weekdays[+e.target.dataset.wd] = v;
@@ -2665,4 +2705,68 @@ async function init() {
   const h = location.hash.slice(1);
   if (h && app.pairs.some((p) => p.pair === h)) selectPair(h);
 }
+
+// Scrolling table boxes (.gridwrap.tall): drag the bottom-right corner to resize,
+// double-click the corner to go back to the default. Heights are kept per box in this browser.
+function wireResizableBoxes() {
+  const GRIP = 18;
+  const key = (box) => "vm-h-" + (box.querySelector("table[id]")?.id || "");
+  const onGrip = (box, e) => {
+    const r = box.getBoundingClientRect();
+    return e.clientX > r.right - GRIP && e.clientY > r.bottom - GRIP;
+  };
+  for (const box of document.querySelectorAll(".gridwrap.tall")) {
+    if (key(box) === "vm-h-") continue;
+    try {
+      const h = localStorage.getItem(key(box));
+      if (h) { box.style.height = h; box.classList.add("sized"); }
+    } catch {}
+    box.addEventListener("pointerdown", (e) => {
+      if (!onGrip(box, e) || box.classList.contains("sized")) return;
+      box.style.height = box.offsetHeight + "px";   // start from what is shown, then lift the 340px cap
+      box.classList.add("sized");
+    });
+    // once sized the height is explicit, so it only changes when dragged; hidden boxes report 0
+    new ResizeObserver(() => {
+      if (!box.classList.contains("sized") || !box.offsetHeight || !box.style.height) return;
+      try { localStorage.setItem(key(box), box.style.height); } catch {}
+    }).observe(box);
+    box.addEventListener("dblclick", (e) => {
+      if (!onGrip(box, e)) return;
+      box.style.height = ""; box.classList.remove("sized");
+      try { localStorage.removeItem(key(box)); } catch {}
+    });
+  }
+}
+wireResizableBoxes();
+
+// Cards fold down to their headline: click the headline (not its buttons or fields).
+// The state is kept per card in this browser.
+function wireCollapsibleCards() {
+  for (const head of document.querySelectorAll("div.card > .cardhead")) {
+    const card = head.parentElement;
+    const name = card.id || head.querySelector("b")?.textContent.trim();
+    if (!name) continue;
+    const key = "vm-fold-" + name;
+    const fold = document.createElement("span");
+    fold.className = "fold";
+    head.prepend(fold);
+    head.title = head.title || "Click to fold or unfold";
+    const set = (shut) => { card.classList.toggle("collapsed", shut); fold.textContent = shut ? "▸" : "▾"; };
+    try { set(localStorage.getItem(key) === "1"); } catch { set(false); }
+    head.addEventListener("click", (e) => {
+      if (e.target.closest("button, input, select, textarea, label, a")) return;
+      const shut = !card.classList.contains("collapsed");
+      set(shut);
+      try { shut ? localStorage.setItem(key, "1") : localStorage.removeItem(key); } catch {}
+      // charts drawn while folded had no width: redraw them on unfold
+      if (!shut && app.view) {
+        if (card.querySelector("#chart")) renderTermChart();
+        if (app.tab === "weights" && card.querySelector("#dl-chart")) renderDailies();
+        if (app.tab === "weights" && card.querySelector("#curve")) renderCurve();
+      }
+    });
+  }
+}
+wireCollapsibleCards();
 init();

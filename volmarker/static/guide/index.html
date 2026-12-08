@@ -315,6 +315,9 @@
 <h3>Events</h3>
 <figure><img src="shots/wt-events.png" alt="Events table"></figure>
 <p>The pair's events, each on the option expiry it weighs on, with its release time, currency, the desk default and the weight used. Events from the desk's list (<a href="#calendar">section 11</a>) come in by themselves.</p>
+<p><b>ATM</b> is the interpolated ATM to the expiry and <b>O/N fwd</b> the overnight forward vol: the vol of that expiry day alone, from the expiry before it. Both follow the draft as you type.</p>
+<p>The table boxes on this tab (Events, Test dates, Send weights, the event calendar) can be made taller or shorter: drag the bottom-right corner. Each box keeps its height in your browser; double-click the corner to go back to the default.</p>
+<p>Any card can be folded down to its headline: click the headline (▾/▸), not its buttons. Handy for <b>Market dailies</b> when the FMD feed is not running. Folded cards stay folded in your browser until you click them open again.</p>
 <ul>
   <li>Type a weight to override the default for this pair; <b>↺</b> goes back to the default; <code>0</code> switches the event off but still sends it to Fenics and Front Arena.</li>
   <li><b>✕</b> deletes an event for this pair (a desk default for this pair only): it leaves the curve and isn't sent to Fenics or Front Arena. It is kept with its weight, including one you had typed, in case it was a mistake: <b>Show deleted</b> under the table lists the deleted events, struck through, and <b>↺</b> brings one back as it was. Publish to apply either.</li>
@@ -345,6 +348,7 @@
 <h3>Sending the weights</h3>
 <figure><img src="shots/wt-send.png" alt="Send weights"></figure>
 <p><b>Send to Fenics &amp; Front Arena</b> sends the <i>published</i> version's weights to Fenics (XML poster) and writes the Front Arena event files (FA_FX and FA_WS). Front Arena takes one event per day, so when both currencies have an event on a day, its files get one line with the two weights added up, under the currency and name of the bigger one. Fenics gets both events. Leave the password empty if you are logged in to Fenics. The card says when weights, defaults or the calendar have changed since the last send. <b>Show what is sent</b> lists every line. A pair with a Fenics copy (gold in grams: XAUCHF as XGOCHF) is sent under both names; the card says <i>also sent as XGOCHF</i>.</p>
+<p>A send only counts as done when Fenics confirms it (<i>Weights imported successfully</i>); the message then reads <i>Sent: Fenics accepted</i>. Anything else shows as a failure with what Fenics said: an error, an HTTP refusal (e.g. 401 for a wrong login), an empty answer or a page that isn't Fenics' (a login or proxy page). Hover over the message for Fenics' full answer. The Front Arena files are written either way. If a pair with a copy fails on the copy, the message says which names Fenics had already accepted.</p>
 <div class="tip"><b>Pairs on another cut.</b> Fenics shows events in a calendar per currency, not per pair. On a pair whose expiry cut is not NYC, e.g. USDCNH on TOK, US data released on Friday at 08:30 New York weighs on Monday's TOK expiry, while the NYC pairs have it on Friday. So that the USD calendar doesn't list it twice, VolMarker files the moved event under the pair's other currency, e.g. <i>USD Change in Nonfarm Payrolls (TOK)</i> under CNH on Monday. The weights are the same; Front Arena gets the events unchanged.</div>
 
 <!-- ------------------------------------------------------------------ -->
@@ -516,6 +520,7 @@
   <tr><td><kbd>Tab</kbd></td><td>Next column</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Undo the cell's edit; a second <kbd>Esc</kbd> restores the published value</td></tr>
   <tr><td><kbd>M</kbd></td><td>Market mid into the ATM, RR or BF cell</td></tr>
+  <tr><td><kbd>Esc</kbd> in a weights field</td><td>Back to the value the field had when you came into it</td></tr>
   <tr><td><kbd>Enter</kbd> · arrows in Events</td><td>Accept and go to the weight below · move between the fields</td></tr>
   <tr><td><kbd>Tab</kbd> / <kbd>Enter</kbd> in Ext bid/offer</td><td>Bid → offer → next date's bid</td></tr>
 </table>

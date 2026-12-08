@@ -316,13 +316,20 @@ dialog label.check { justify-content: flex-start; }
 .followbar.held { border-left-color: var(--warning); }
 
 /* weights tab */
-.gridwrap.tall { max-height: 340px; overflow-y: auto; }
+.gridwrap.tall { max-height: 340px; overflow-y: auto; resize: vertical; min-height: 60px; }
+.gridwrap.tall.sized { max-height: none; }
+/* collapsible cards: click the headline to fold the card down to it */
+div.card > .cardhead { cursor: pointer; }
+div.card > .cardhead > .fold { color: var(--muted); width: 1ch; margin-right: -4px; user-select: none; }
+div.card.collapsed > .cardhead { margin-bottom: 0; }
+div.card.collapsed > :not(.cardhead) { display: none !important; }
 .grid tr.ev-default td { color: var(--ink-2); }
 .grid tr.ev-deleted td { color: var(--muted); opacity: 0.7; }
 .grid tr.ev-deleted td:nth-child(5), .grid tr.ev-deleted td:nth-child(7) { text-decoration: line-through; }
 .grid tr.newrow td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .grid input.ovr { background: var(--dirty); color: var(--dirty-ink); }
 #events td.daytot { font-family: var(--mono); color: var(--muted); vertical-align: middle; }
+#events td.evvol { font-family: var(--mono); vertical-align: middle; }
 #events td.daytot.multi { color: var(--ink); font-weight: 600; border-left: 2px solid var(--border); }
 .grid td.chg { color: var(--s2); font-weight: 600; }
 .grid td.small { font-size: 11px; }

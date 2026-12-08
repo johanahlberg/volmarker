@@ -458,10 +458,16 @@ class Service:
             entry["error"] = "Fenics user and password needed"
         else:
             entry["fenics"] = True
+            accepted = []
             for name, xml in sends:
                 label = "" if name == pair else f"{name}: "
                 try:
                     r = weights_export.post(server, xml)
+                except weights_export.FenicsRefused as e:       # reached, but an HTTP error status
+                    entry["fenics"] = False
+                    entry["error"] = f"{label}Fenics refused the weights ({e})"
+                    response += (f"--- {name} ---\n" if copies else "") + e.body
+                    break
                 except OSError as e:
                     entry["fenics"] = False
                     entry["error"] = f"{label}Could not reach Fenics at {weights_export.poster_url(server)}: {e}"
@@ -471,10 +477,15 @@ class Service:
                                            "set weights_export.fenics_url to the same server, or leave it empty to use it")
                     break
                 response += (f"--- {name} ---\n" if copies else "") + r
-                if "error" in r.lower():
+                problem = weights_export.response_problem(r)
+                if problem:
                     entry["fenics"] = False
-                    entry["error"] = f"{label}Fenics answered with an error"
+                    entry["error"] = f"{label}Fenics did not accept the weights: {problem}"
                     break
+                accepted.append(name)
+            if not entry["fenics"] and accepted:       # a copy failed after the pair (or an earlier copy) went in
+                entry["error"] += f" (already accepted: {', '.join(accepted)})"
+                entry["accepted"] = accepted
             entry["ok"] = entry["fenics"]
         log = self.store.root / "exports" / "weights_sent.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -624,7 +635,14 @@ class Service:
         ccys = split_pair(pair)
         w = self.effective_weights(pair, rec.get("weights"), cal, holidays, rec)
         wp = self.effective_weights(pair, pub.get("weights"), cal, holidays, pub)
-        v = interpolate_atm(pair, _atms(rec), today, ds, w, holidays)
+        # the expiry before each date (Mon-Fri, holidays count), for the overnight forward: that day's own vol
+        prev = {}
+        for d in ds:
+            p = d - timedelta(days=1)
+            while not is_expiry_day(p):
+                p -= timedelta(days=1)
+            prev[d] = p
+        v = interpolate_atm(pair, _atms(rec), today, sorted(set(ds) | {p for p in prev.values() if p > today}), w, holidays)
         vp = interpolate_atm(pair, _atms(pub), today, ds, wp, holidays)
         cum = cumulative_weights(pair, today, ds[-1], w, holidays)
         evs: dict[str, list] = {}
@@ -641,13 +659,18 @@ class Service:
             if tv is not None and prev_tv is not None and n > prev_n:
                 fwd = max(tv - prev_tv, 0) * 365 / (n - prev_n)
                 fwd = fwd ** 0.5
+            on_fwd, p = None, prev[d]
+            pv, pn = (v.get(p), (p - today).days) if p > today else (0.0, 0)
+            if vol is not None and pv is not None:
+                on_fwd = max(vol ** 2 * n - pv ** 2 * pn, 0) / (n - pn)
+                on_fwd = on_fwd ** 0.5
             iso = d.isoformat()
             after = [t for t in tenors if tdates[t] >= d]
             rows.append({
                 "date": iso, "weekday": d.strftime("%a"), "days": n,
                 "weighted_days": round(cum[n], 3), "day_weight": round(cum[n] - cum[n - 1], 3),
                 "good_day": is_expiry_day(d),
-                "atm": vol, "published": vp.get(d), "fwd": fwd,
+                "atm": vol, "published": vp.get(d), "fwd": fwd, "on_fwd": on_fwd, "on_from": p.isoformat(),
                 "between": after[0] if after else tenors[-1],
                 "pillar": next((t for t in tenors if tdates[t] == d), None),
                 "events": [f"{e['desc']} ({e['weight']:+g})" for e in evs.get(iso, [])],

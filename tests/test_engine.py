@@ -14,6 +14,7 @@ from volmarker.derived import cross_vol, implied_corr, orientation, upgrade_corr
 from volmarker.service import STATE_KEYS, Service
 from volmarker.store import ConflictError, Store
 from volmarker.surface import calibrate, check_surface, clean_state, new_state, resolve
+from tests.test_weights_response import FENICS_OK
 
 
 def flat_state(pair, atm, **kw):
@@ -352,7 +353,7 @@ class TestServiceAndStore(unittest.TestCase):
         # weights: posted for the pair, then for the copy under its own name
         sent = []
         with mock.patch.object(self.a.store, "config", wraps=self.a.store.config) as conf, \
-                mock.patch("volmarker.service.weights_export.post", side_effect=lambda url, xml: sent.append(xml) or "ok"):
+                mock.patch("volmarker.service.weights_export.post", side_effect=lambda url, xml: sent.append(xml) or FENICS_OK):
             base = conf()
             base["weights_export"]["fenics_url"] = "http://fenics"
             conf.side_effect = lambda: base
