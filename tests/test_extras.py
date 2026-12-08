@@ -361,14 +361,16 @@ class TestAnalysis(unittest.TestCase):
             svc = Service(store, "anna")
             svc.create_pair("EURUSD", "marked", None, True)
             ex = Exporter(store)
-            month = ex.path("marks", "2026-11")
+            # the month the pair's mark falls in (the real today), so the export lands in the file begun here
+            today = to_local(datetime.fromisoformat(store.latest("EURUSD")["ts"]), ex.zone).date()
+            ym = f"{today:%Y-%m}"
+            month = ex.path("marks", ym)
             month.parent.mkdir(parents=True)
             old = MARK_COLS[:-1]
             buf = io.StringIO()
             csv.writer(buf, lineterminator="\n").writerow(old)
             month.write_bytes(gzip.compress(buf.getvalue().encode()))
-            st = {"through": "2026-11-02", "month": "2026-11", "sizes": {"marks": month.stat().st_size}}
-            today = to_local(datetime.fromisoformat(store.latest("EURUSD")["ts"]), ex.zone).date()
+            st = {"through": f"{ym}-01", "month": ym, "sizes": {"marks": month.stat().st_size}}
             ex.export_day(today, st)
             got = list(csv.reader(io.StringIO(gzip.decompress(month.read_bytes()).decode())))
             self.assertEqual(got[0], old)
