@@ -330,6 +330,9 @@ div.card.collapsed > :not(.cardhead) { display: none !important; }
 .grid input.ovr { background: var(--dirty); color: var(--dirty-ink); }
 #events td.daytot { font-family: var(--mono); color: var(--muted); vertical-align: middle; }
 #events td.evvol { font-family: var(--mono); vertical-align: middle; }
+#events td.evvol.d { font-weight: 600; }
+#events td.evvol.d.up { color: var(--up-ink); }
+#events td.evvol.d.down { color: var(--down-ink); }
 #events td.daytot.multi { color: var(--ink); font-weight: 600; border-left: 2px solid var(--border); }
 .grid td.chg { color: var(--s2); font-weight: 600; }
 .grid td.small { font-size: 11px; }
@@ -362,3 +365,5 @@ label.btnlike:hover { border-color: var(--accent); }
 .tag.xl { color: var(--s2); }
 .tag.xl.bad { color: var(--critical); font-weight: 700; }
 .setup .su-indent { margin-left: 18px; }
+.grid input.cell.skew::placeholder { font-style: italic; }
+.grid input.cell.skew.own { font-weight: 600; }

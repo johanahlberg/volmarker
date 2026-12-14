@@ -161,7 +161,7 @@
 
 <p>The grid has one row per tenor (ON to 5Y, less any the pair doesn't mark, plus its extra tenors). For each tenor you mark the ATM, the 25D and 10D risk reversal and the 25D and 10D butterfly (broker strangles). The spread sets the Fenics ATM bid/offer around the mid. The grey <b>Bid</b> and <b>Offer</b> columns are what Fenics gets, including any skew.</p>
 
-<figure><img src="shots/grid-edit.png" alt="Grid with edits"><figcaption>A draft with edits: 1M and 2M ATM lowered (red), 3M RR and 6M BF raised (green). The Δ columns show each change against the published value.</figcaption></figure>
+<figure><img src="shots/grid-edit.png" alt="Grid with edits"><figcaption>A draft with edits: 1M and 2M ATM lowered (red), 3M RR and 6M BF raised (green). The Δ columns show each change against the published value. On the right, a Fenics skew on 1M and 2M (0.10 on the 25D RR, 0.30 on the 10D BF) with <b>10D RR, 25D BF</b> ticked: the 10D RR and 1M 25D BF follow (grey), the 2M 25D BF has its own skew of 0.</figcaption></figure>
 
 <h3>Editing</h3>
 <ul>
@@ -238,7 +238,7 @@
 <p>Taking market levels only changes your draft; nothing is published until you press Publish. On a derived pair or a pair moving with a parent, taking the market ATM recalibrates the correlation or the spread to it.</p>
 
 <h3>Skew</h3>
-<p>The three <b>Skew → Fenics only</b> columns shift ATM, RR and BF in the Fenics file only; Front Arena always gets the pure mids. Set an expiry (or press <b>EOD</b>). When it passes, VolMarker publishes a clean version by itself.</p>
+<p>The <b>Skew → Fenics only</b> columns shift the ATM, the <b>25D RR</b> and the <b>10D BF</b> (the liquid points) in the Fenics file only; Front Arena always gets the pure mids. The other points follow through the factors, so the smile stays consistent: the 10D RR gets the 25D RR skew × the 10D RR factor, and the 25D BF gets the 10D BF skew ÷ the 10D BF factor (extra deltas likewise). Tick <b>10D RR, 25D BF</b> in the Skew heading to show those two as columns too: empty, they show the skew they follow in grey; type a value (0 included) to give that point its own skew, empty the cell to follow again. Unticking drops their own skews. It is a pair setting, published with the marks. Set an expiry (or press <b>EOD</b>). When it passes, VolMarker publishes a clean version by itself.</p>
 
 <!-- ------------------------------------------------------------------ -->
 <h2 id="publish">7. Publishing</h2>
@@ -315,7 +315,7 @@
 <h3>Events</h3>
 <figure><img src="shots/wt-events.png" alt="Events table"></figure>
 <p>The pair's events, each on the option expiry it weighs on, with its release time, currency, the desk default and the weight used. Events from the desk's list (<a href="#calendar">section 11</a>) come in by themselves.</p>
-<p><b>ATM</b> is the interpolated ATM to the expiry and <b>O/N fwd</b> the overnight forward vol: the vol of that expiry day alone, from the expiry before it. Both follow the draft as you type.</p>
+<p><b>ATM</b> is the interpolated ATM to the expiry and <b>O/N fwd</b> the overnight forward vol: the vol of that expiry day alone, from the expiry before it. Both follow the draft as you type. <b>Δ vs EOD</b> (off by default; a week ago, the previous day or any date) adds the change of each since that day's EOD: the version published last that day, with its own event weights, valued on that day. A fixed expiry's vol rolls along the term structure as time passes, so the ATM Δ includes that roll; the O/N fwd Δ shows how the event day's own vol moved. Desk default weights come from today's list. Your choice is saved for you.</p>
 <p>The table boxes on this tab (Events, Test dates, Send weights, the event calendar) can be made taller or shorter: drag the bottom-right corner. Each box keeps its height in your browser; double-click the corner to go back to the default.</p>
 <p>Any card can be folded down to its headline: click the headline (▾/▸), not its buttons. Handy for <b>Market dailies</b> when the FMD feed is not running. Folded cards stay folded in your browser until you click them open again.</p>
 <ul>
@@ -334,7 +334,7 @@
 <h3>Test dates and external quotes</h3>
 <figure><img src="shots/wt-test.png" alt="Test dates"></figure>
 <p>Type your own expiry dates to see the interpolated ATM, calendar and weighted days and the forward vol, live as you edit weights or marks. <b>+ Event dates</b> adds each upcoming event's expiry and the weekday before and after it; <b>Add range</b> adds every weekday between two dates. Pillar expiries are tagged (<span class="tag">ON</span>, <span class="tag">1M</span>, …).</p>
-<p><b>Ext bid / Ext offer</b> take ATM quotes from an outside platform, for example a bank's single-dealer tool for events months ahead. Type bid, <kbd>Tab</kbd>, offer, <kbd>Enter</kbd> to jump to the next date's bid. <i>vs mid</i> shows our level against theirs and <i>Ext fwd</i> their forward vol.</p>
+<p><b>Ext bid / Ext offer</b> take ATM quotes from an outside platform, for example a bank's single-dealer tool for events months ahead. Type bid, <kbd>Tab</kbd>, offer, <kbd>Enter</kbd> to jump to the next date's bid. <i>vs mid</i> shows our level against theirs and <i>Ext fwd</i> their forward vol. <b>Clear quotes</b> empties the quotes and keeps the dates, to type fresh quotes a few days later; <b>Clear dates</b> removes the dates and their quotes.</p>
 <p><b>Calibrate to quotes</b> makes our ATM follow the external quotes at a shift: on quoted pillars the shift is your mark minus their mid, and in between the event weights are set so that our ATM lands on their mid plus the shift. With <b>No negative weights</b> ticked (the default) it is a best fit that ignores rounding in the quotes; untick it for an exact fit. A day with an event in only one currency puts the whole weight on that currency; with events in both (or neither) it is split half to each, so the Events table keeps a row per currency. Each part is named after that currency's own event, never the other currency's, and <i>Dummy</i> on a day without events. Review the weights, then publish.</p>
 
 <h3>Market dailies</h3>

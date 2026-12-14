@@ -13,7 +13,14 @@ file). Per tenor the trader-owned inputs are:
     bf10     10D butterfly
     corr     derived pairs only: triangle correlation of the two base pairs, as in Excel
     psprd    pairs moving with their spread parent: ATM minus the parent's ATM
-    skew_atm, skew_rr, skew_bf   quoted-only shifts (Fenics file only)
+    skew_atm, skew_rr, skew_bf10   quoted-only shifts (Fenics file only): ATM, 25D RR and 10D BF,
+             the liquid points. The other points follow through the factors: 10D RR skew =
+             skew_rr x rr10f, 25D BF skew = skew_bf10 / bf10f, an extra delta's RR skew =
+             skew_rr x its factor and its BF skew = skew_bf10 / bf10f x its factor.
+    skew_rr10, skew_bf25   own skews of the 10D RR and the 25D BF (None: follow as above);
+             only with the pair flag skew_wings, cleared without it.
+    Records from before 2026-12 have skew_bf, the skew of the 25D BF that the wings followed
+    (10D = skew_bf x bf10f): read as skew_bf10 = skew_bf x bf10f, which quotes the same.
 
 Pair-level flags lock_rr10f / lock_bf10f (default True) decide which of the
 10D value and its factor is the input:
@@ -57,7 +64,8 @@ from .conventions import (MAX_EXTRA_DELTAS, MAX_EXTRA_TENORS, TENORS, check_extr
 from .derived import cross_vol, implied_corr, orientation
 
 TENOR_FIELDS = ["atm", "spread", "rr25", "rr10f", "rr10", "bf25", "bf10f", "bf10",
-                "corr", "psprd", "skew_atm", "skew_rr", "skew_bf"]
+                "corr", "psprd", "skew_atm", "skew_rr", "skew_bf10", "skew_rr10", "skew_bf25"]
+SKEW_FIELDS = ["skew_atm", "skew_rr", "skew_bf10", "skew_rr10", "skew_bf25"]
 
 ALERT_MARKS = ["atm", "rr25", "rr10", "bf25", "bf10"]
 
@@ -92,7 +100,7 @@ FOLLOW_FIELDS = ["atm", "rr25", "rr10f", "rr10", "bf25", "bf10f", "bf10"]
 DEFAULT_TENOR = {
     "atm": None, "spread": 0.5, "rr25": 0.0, "rr10f": 1.9, "rr10": None,
     "bf25": 0.2, "bf10f": 3.3, "bf10": None, "corr": None, "psprd": None,
-    "skew_atm": 0.0, "skew_rr": 0.0, "skew_bf": 0.0,
+    "skew_atm": 0.0, "skew_rr": 0.0, "skew_bf10": 0.0, "skew_rr10": None, "skew_bf25": None,
 }
 
 
@@ -226,6 +234,7 @@ def clean_state(state: dict) -> dict:
     s["alerts_off"] = bool(s.get("alerts_off"))
     s["alerts_smile_off"] = bool(s.get("alerts_smile_off"))
     s["rr_put"] = bool(s.get("rr_put"))
+    s["skew_wings"] = bool(s.get("skew_wings"))
     s["inverse"] = bool(s.get("inverse"))
     # where the pair's market levels come from first: "BBG" (Bloomberg), or None for FMD
     s["market_source"] = "BBG" if str(s.get("market_source") or "").upper() == "BBG" else None
@@ -268,10 +277,12 @@ def clean_state(state: dict) -> dict:
         for d in deltas:
             row.update({f"rr{d}f": default_factor("rr", d), f"rr{d}": None,
                         f"bf{d}f": default_factor("bf", d), f"bf{d}": None})
-        row.update((s.get("tenors") or {}).get(t, {}))
+        given = (s.get("tenors") or {}).get(t, {})
+        row.update(given)
+        old_bf = _num(given.get("skew_bf")) if "skew_bf10" not in given else None    # before 2026-12
         for f in fields:
             row[f] = _num(row[f])
-        for f in ("spread", "rr25", "bf25", "skew_atm", "skew_rr", "skew_bf"):
+        for f in ("spread", "rr25", "bf25", "skew_atm", "skew_rr", "skew_bf10"):
             if row[f] is None:
                 row[f] = DEFAULT_TENOR[f]
         for d in [10] + deltas:
@@ -295,6 +306,10 @@ def clean_state(state: dict) -> dict:
                 elif abs(row[v25]) > 1e-12:
                     row[f] = row[vd] / row[v25]
                 # 25D of zero with an unlocked wing: factor undefined, keep the last one
+        if old_bf:
+            row["skew_bf10"] = round(old_bf * row["bf10f"], 10)
+        if not s["skew_wings"]:
+            row["skew_rr10"] = row["skew_bf25"] = None
         if not s["follow_parent"]:
             row["psprd"] = None
         if row["corr"] is not None and not -1 <= row["corr"] <= 1:
@@ -308,8 +323,29 @@ def skew_active(state: dict, at: str | None = None) -> bool:
     exp = state.get("skew_expiry")
     if exp and (at or now_iso()) >= exp:
         return False
-    return any(r.get("skew_atm") or r.get("skew_rr") or r.get("skew_bf")
-               for r in state["tenors"].values())
+    return any(r.get(f) for r in state["tenors"].values() for f in SKEW_FIELDS + ["skew_bf"])
+
+
+def skews(state: dict, r: dict) -> dict:
+    """The skew of each point of a tenor row: {"rr25": .., "rr10": .., "bf10": .., "bf25": .., "rr5": ..}.
+    ATM, 25D RR and 10D BF are typed; the 10D RR and 25D BF follow through the factors unless
+    they have their own skew (skew_wings), an extra delta always follows."""
+    fac = lambda w, d: r.get(f"{w}{d}f") if r.get(f"{w}{d}f") is not None else default_factor(w, d)
+    rr = r.get("skew_rr") or 0.0
+    bf10 = r.get("skew_bf10")
+    if bf10 is None:                                  # a record from before 2026-12: skew on the 25D BF
+        bf10 = (r.get("skew_bf") or 0.0) * fac("bf", 10)
+    f10 = fac("bf", 10)
+    bf_per_factor = bf10 / f10 if abs(f10) > 1e-9 else 0.0     # the 25D BF skew the 10D implies
+    own = state.get("skew_wings")
+    out = {"rr25": rr, "bf10": bf10,
+           "rr10": r["skew_rr10"] if own and r.get("skew_rr10") is not None else rr * fac("rr", 10),
+           "bf25": r["skew_bf25"] if own and r.get("skew_bf25") is not None else bf_per_factor}
+    for d in wing_deltas(state):
+        if d != 10:
+            out[f"rr{d}"] = rr * fac("rr", d)
+            out[f"bf{d}"] = bf_per_factor * fac("bf", d)
+    return out
 
 
 def external(state: dict) -> bool:
@@ -414,13 +450,14 @@ def resolve(state: dict, at: str | None = None) -> dict:
         r = state["tenors"][t]
         atm = r["atm"]
         k = 1.0 if use_skew else 0.0
-        q_atm = None if atm is None else atm + k * r["skew_atm"]
+        sk = skews(state, r)
+        q_atm = None if atm is None else atm + k * (r.get("skew_atm") or 0.0)
         mid = {"atm": atm, "rr25": r["rr25"], "bf25": r["bf25"]}
         quoted = {
             "atm": q_atm,
             "atm_bid": None if q_atm is None else q_atm - r["spread"] / 2,
             "atm_offer": None if q_atm is None else q_atm + r["spread"] / 2,
-            "rr25": r["rr25"] + k * r["skew_rr"], "bf25": r["bf25"] + k * r["skew_bf"],
+            "rr25": r["rr25"] + k * sk["rr25"], "bf25": r["bf25"] + k * sk["bf25"],
         }
         for d in wings:
             for w in ("rr", "bf"):
@@ -429,8 +466,7 @@ def resolve(state: dict, at: str | None = None) -> dict:
                 if v is None:
                     v = r[f"{w}25"] * (f if f is not None else default_factor(w, d))
                 mid[f"{w}{d}"] = v
-                # a 25D skew moves the wing by skew * factor
-                quoted[f"{w}{d}"] = v + k * r[f"skew_{w}"] * (f if f is not None else default_factor(w, d))
+                quoted[f"{w}{d}"] = v + k * sk[f"{w}{d}"]
         out[t] = {"mid": mid, "quoted": quoted}
     return out
 

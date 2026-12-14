@@ -6,7 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const STATE_KEYS = ["pair", "mode", "bases", "key", "skew_expiry", "weights", "atm_type", "lock_rr10f", "lock_bf10f",
   "follow_market", "alert_tol", "alert_tenors", "alerts_off", "alerts_smile_off", "group", "spread_ref", "follow_parent", "cut", "dc_factor", "excel", "rr_put", "inverse", "market_source", "follow_bases",
-  "deltas", "extra_tenors", "removed_tenors", "wing_locks", "tenors"];
+  "skew_wings", "deltas", "extra_tenors", "removed_tenors", "wing_locks", "tenors"];
 // pair settings the Setup tab saves on its own (service.SETTING_KEYS)
 const SETUP_KEYS = ["mode", "bases", "key", "group", "spread_ref", "follow_parent", "follow_bases", "cut", "dc_factor",
   "atm_type", "follow_market", "excel", "alert_tol", "alert_tenors", "alerts_off", "alerts_smile_off", "inverse",
@@ -49,7 +49,20 @@ const cutLabel = (c) => [c.time, ...Object.entries(c.times || {}).map(([d, t]) =
   " " + c.tz.split("/").pop().replace("_", " ");
 const MARK_LABEL = { atm: "ATM", rr25: "25D RR", rr10: "10D RR", bf25: "25D BF", bf10: "10D BF" };
 // favour puts (pair setting rr_put): the GUI shows and takes RRs as put − call; stored and exported RRs stay call − put
-const isRR = (f) => /^rr\d+$/.test(f) || f === "skew_rr";
+const isRR = (f) => /^rr\d+$/.test(f) || f === "skew_rr" || f === "skew_rr10";
+// the Fenics skew: typed on ATM, 25D RR and 10D BF; the 10D RR and 25D BF follow through the factors
+// (surface.skews) unless they have their own skew (pair flag skew_wings; null = follows)
+const OWN_SKEW = { skew_rr10: "rr10", skew_bf25: "bf25" };
+function impliedSkew(row, f) {
+  if (f === "skew_rr10") return (row.skew_rr || 0) * (row.rr10f ?? 1.9);
+  const f10 = row.bf10f ?? 3.3;
+  return Math.abs(f10) > 1e-9 ? (row.skew_bf10 || 0) / f10 : 0;
+}
+// a cell's text: zero skews blank; an own skew blank only when it follows (its own 0 is a value)
+function cellText(col, f, v) {
+  if (col?.skew && (OWN_SKEW[f] ? v == null : !v)) return "";
+  return fmt(v == null ? v : rrSign(f) * v, col?.dp ?? 3);
+}
 function rrSign(f, put = app.draft?.rr_put) { return put && isRR(f) ? -1 : 1; }
 function rrFlip(q) {               // a call − put quote in put − call terms: bid and offer swap
   const neg = (v) => (v == null ? v : -v);
@@ -316,6 +329,12 @@ function pick(rec) {
   s.atm_type = s.atm_type || "DNS";
   s.follow_market = !!s.follow_market; s.alerts_off = !!s.alerts_off; s.alerts_smile_off = !!s.alerts_smile_off; s.rr_put = !!s.rr_put; s.inverse = !!s.inverse; s.market_source = s.market_source === "BBG" ? "BBG" : null;
   s.follow_bases = s.follow_bases !== false;
+  s.skew_wings = !!s.skew_wings;
+  for (const r of Object.values(s.tenors)) {   // records from before 2026-12: the BF skew on the 25D (surface.skews)
+    if (r.skew_bf10 == null) r.skew_bf10 = Math.round((r.skew_bf || 0) * (r.bf10f ?? 3.3) * 1e10) / 1e10;
+    delete r.skew_bf;
+    for (const f of Object.keys(OWN_SKEW)) if (!s.skew_wings || r[f] === undefined) r[f] = null;
+  }
   for (const r of Object.values(s.tenors)) {   // records from before the 10D values were stored
     for (const d of wingDeltas(s)) for (const w of ["rr", "bf"])
       if (r[`${w}${d}`] == null && r[`${w}${d}f`] != null) r[`${w}${d}`] = r[`${w}25`] * r[`${w}${d}f`];
@@ -348,14 +367,17 @@ function gridCols() {
     { calc: (r) => r.quoted.atm_offer, label: "Offer", dp: 3, q: true, title: "Fenics ATM offer (incl. skew)" },
     ...wingCols("rr", "Risk reversal", true),
     ...wingCols("bf", "Butterfly", false),
-    { f: "skew_atm", label: "ATM", dp: 2, group: "Skew → Fenics only", sep: true, skew: true },
-    { f: "skew_rr", label: "RR", dp: 2, skew: true },
-    { f: "skew_bf", label: "BF", dp: 2, skew: true },
+    { f: "skew_atm", label: "ATM", dp: 2, group: "Skew → Fenics only", sep: true, skew: true, groupToggle: "skew" },
+    { f: "skew_rr", label: "25D RR", dp: 2, skew: true, title: "Skew on the 25D RR; the 10D RR gets it × the 10D RR factor" },
+    { f: "skew_rr10", label: "10D RR", dp: 2, skew: true, own: true },
+    { f: "skew_bf25", label: "25D BF", dp: 2, skew: true, own: true },
+    { f: "skew_bf10", label: "10D BF", dp: 2, skew: true, title: "Skew on the 10D BF; the 25D BF gets it ÷ the 10D BF factor" },
   ];
 }
 function showDiff() { try { return localStorage.getItem("vm-diff") !== "0"; } catch { return true; } }
 function visibleCols() {
-  return gridCols().filter((c) => (!c.derived || app.draft.mode === "derived") && (!c.parentCol || app.draft.spread_ref) && (!c.diff || showDiff()));
+  return gridCols().filter((c) => (!c.derived || app.draft.mode === "derived") && (!c.parentCol || app.draft.spread_ref) && (!c.diff || showDiff()) &&
+    (!c.own || app.draft.skew_wings));
 }
 // an extra tenor's hover: until when the pair carries it
 function extraTitle(t) {
@@ -380,7 +402,9 @@ function buildGrid() {
     else groups[groups.length - 1].n++;
   }
   const putTitle = "Favour puts (this pair, for everyone): RRs are shown and typed as put − call.\nExports and FMD stay call − put.";
-  let h = `<thead><tr><th class="tn"></th>${groups.map((g) => `<th class="grp" colspan="${g.n}">` + (g.toggle ?
+  const wingTitle = "Ticked (this pair): the 10D RR and the 25D BF get their own skew columns.\nEmpty, they follow: 10D RR = 25D RR skew × factor, 25D BF = 10D BF skew ÷ factor.\nUnticking drops their own skews.";
+  let h = `<thead><tr><th class="tn"></th>${groups.map((g) => `<th class="grp" colspan="${g.n}">` + (g.toggle === "skew" ?
+    `${esc(g.label)}<label class="lock put" title="${esc(wingTitle)}"><input type="checkbox" data-lock="skew_wings"> 10D RR, 25D BF</label>` : g.toggle ?
     `<span id="rr-head">${esc(g.label)}</span><label class="lock put" title="${esc(putTitle)}"><input type="checkbox" data-lock="rr_put"> favour puts</label>` :
     esc(g.label)) + `</th>`).join("")}</tr>`;
   const lockTitle = (d) => `Ticked: type the factor; ${d}D = 25D × factor (${d}D locked).\nUnticked: type the ${d}D quote; factor = ${d}D / 25D.`;
@@ -407,7 +431,7 @@ function buildGrid() {
   renderExtras();
 }
 
-const gridShape = () => JSON.stringify([app.tenors, allDeltas()]);
+const gridShape = () => JSON.stringify([app.tenors, allDeltas(), !!app.draft?.skew_wings]);
 // ATM and the 25Ds before the wings, so a wing's factor is calibrated to the new 25D
 const marksBaseFirst = () => ["atm", "rr25", "bf25", ...allMarks().filter((m) => m !== "atm" && m.slice(2) !== "25")];
 // the shift toolbar's fields and tenor range follow the pair's deltas and tenors
@@ -415,7 +439,8 @@ function fillShiftControls() {
   const f = $("#sh-field"), cur = f.value;
   const fields = [["atm", "ATM"], ["spread", "ATM spread"],
     ...["rr", "bf"].flatMap((w) => allDeltas().map((d) => [`${w}${d}`, `${d}D ${w.toUpperCase()}${d === 25 ? "" : " (unlocked)"}`])),
-    ["corr", "Correlation"], ["skew_atm", "Skew ATM"], ["skew_rr", "Skew RR"], ["skew_bf", "Skew BF"]];
+    ["corr", "Correlation"], ["skew_atm", "Skew ATM"], ["skew_rr", "Skew 25D RR"], ["skew_bf10", "Skew 10D BF"],
+    ...(app.draft.skew_wings ? [["skew_rr10", "Skew 10D RR (own)"], ["skew_bf25", "Skew 25D BF (own)"]] : [])];
   f.innerHTML = fields.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
   f.value = fields.some(([v]) => v === cur) ? cur : "atm";
   for (const el of [$("#sh-from"), $("#sh-to")]) {
@@ -524,7 +549,14 @@ function renderGrid() {
     const v = app.draft.tenors[t][f], pub = publishedRow(t)[f];
     const changed = !same(v, pub);
     const col = cols.find((c) => c.f === f);
-    if (document.activeElement !== el) el.value = col.skew && !v ? "" : fmt(v == null ? v : rrSign(f) * v, col.dp);
+    if (document.activeElement !== el) el.value = cellText(col, f, v);
+    if (col.own) {                         // empty: follows the typed skew through the factor, shown greyed
+      const imp = impliedSkew(app.draft.tenors[t], f), base = f === "skew_rr10" ? "25D RR skew × the 10D RR factor" : "10D BF skew ÷ the 10D BF factor";
+      el.placeholder = Math.abs(imp) >= 0.005 ? fmt(rrSign(f) * imp, col.dp) : " ";
+      el.classList.toggle("own", v != null);
+      el.title = v != null ? `Own skew of the ${markLabel(OWN_SKEW[f])} (empty the cell to follow the ${base} again)`
+        : `Follows the ${base}: ${fmt(rrSign(f) * imp, 3)}. Type a value to give the ${markLabel(OWN_SKEW[f])} its own skew`;
+    }
     el.classList.toggle("dirty", changed);
     // ATM, RR and BF: green above the published value, red below (as shown, so in put − call on favour-puts pairs)
     const dir = changed && isMark(f) && v != null && pub != null ? Math.sign(rrSign(f) * (v - pub)) : 0;
@@ -603,7 +635,8 @@ function setDraftValue(t, f, v) {
   } else if (f === "corr") {
     row.corr = v;
   } else {
-    row[f] = v === null && f !== "atm" && !/^(rr|bf)(?!25$)\d+$/.test(f) ? 0 : v;     // an empty wing: 25D × factor
+    // an empty wing: 25D × factor; an empty own skew: follows the typed one
+    row[f] = v === null && f !== "atm" && !/^(rr|bf)(?!25$)\d+$/.test(f) && !OWN_SKEW[f] ? 0 : v;
   }
 }
 function revertDraftValue(t, f) {
@@ -1344,7 +1377,7 @@ function eventRows() {
     (a.kind === "deleted") - (b.kind === "deleted") || ccyOrder.indexOf(a.ccy) - ccyOrder.indexOf(b.ccy));
 }
 function renderEvents() {
-  const today = isoToday(), all = eventRows();
+  const today = isoToday(), all = eventRows(), cmp = !!evCmp();
   const rows = all.filter((r) => r.pending || (r.date >= today && (r.kind !== "deleted" || app.evShowDeleted)));
   const past = all.filter((r) => r.date < today && r.kind !== "default" && r.kind !== "deleted").length;
   const nDel = all.filter((r) => r.kind === "deleted" && r.date >= today).length;
@@ -1354,7 +1387,8 @@ function renderEvents() {
   const day = {};
   for (const r of rows) if (!r.pending && r.kind !== "deleted") (day[r.date] ||= []).push(r);
   $("#events").innerHTML = `<thead><tr><th class="tn" title="Option expiry the event weighs on">Expiry</th><th class="tn">Day</th><th class="tn" title="Release time (${esc(app.me.calendar_tz || "")})">Release</th><th class="tn">Ccy</th><th class="tn">Description</th><th title="Desk default">Default</th><th>Weight</th><th title="All events on this expiry, both currencies: what the day weighs on top of its weekday weight">Day total</th>` +
-    `<th title="Interpolated ATM vol to this expiry (draft)">ATM</th><th title="Overnight forward vol: the vol of this expiry day alone, from the expiry before it (draft)">O/N fwd</th><th></th></tr></thead><tbody>` +
+    `<th title="Interpolated ATM vol to this expiry (draft)">ATM</th>${cmp ? `<th title="ATM now − at the EOD compared with (that day's version, valued on that day: it includes a roll of the term structure)">Δ</th>` : ""}` +
+    `<th title="Overnight forward vol: the vol of this expiry day alone, from the expiry before it (draft)">O/N fwd</th>${cmp ? `<th title="O/N fwd now − at the EOD compared with: how the event's own vol moved">Δ</th>` : ""}<th></th></tr></thead><tbody>` +
     (rows.length ? rows.map((r, k) => {
       const i = r.idx ? r.idx[0] : "", extra = r.idx ? r.idx.slice(1).join(",") : "";
       const attrs = r.kind === "default" || r.kind === "deleted" ? `data-date="${r.date}" data-ccy="${r.ccy}" data-desc="${esc(r.desc)}"` : `data-i="${i}" data-extra="${extra}"`;
@@ -1379,16 +1413,17 @@ function renderEvents() {
         <td class="muted"${breakdown ? ` title="${esc(breakdown)}"` : ""}>${r.def == null ? "" : fmt(r.def, 2) + (breakdown ? " Σ" : "")}</td>
         ${weight}
         ${dayTotal(r, k)}<td>${act}</td></tr>`;
-    }).join("") : `<tr><td colspan="11" class="muted tn">No upcoming events</td></tr>`) + "</tbody>";
+    }).join("") : `<tr><td colspan="13" class="muted tn">No upcoming events</td></tr>`) + "</tbody>";
   loadEventVols();
   function dayTotal(r, k) {
-    if (r.pending || r.kind === "deleted") return `<td class="daytot"></td><td></td><td></td>`;
+    if (r.pending || r.kind === "deleted") return `<td class="daytot"></td><td></td><td></td>` + (cmp ? "<td></td><td></td>" : "");
     if (k > 0 && !rows[k - 1].pending && rows[k - 1].date === r.date) return "";
     const rs = day[r.date], tot = rs.reduce((s, x) => s + (Number(x.weight) || 0), 0);
     const title = rs.map((x) => `${x.ccy || ""} ${fmt(Number(x.weight) || 0, 2)}`).join(" + ") + ` = ${fmt(tot, 2)}`;
     const span = `rowspan="${rs.length}" data-vdate="${r.date}"`;
     return `<td class="daytot${rs.length > 1 ? " multi" : ""}" rowspan="${rs.length}" title="${esc(title)}">${fmt(tot, 2)}</td>` +
-      `<td class="evvol" ${span} data-v="atm"></td><td class="evvol" ${span} data-v="on"></td>`;
+      `<td class="evvol" ${span} data-v="atm"></td>${cmp ? `<td class="evvol d" ${span} data-v="datm"></td>` : ""}` +
+      `<td class="evvol" ${span} data-v="on"></td>${cmp ? `<td class="evvol d" ${span} data-v="don"></td>` : ""}`;
   }
   const nDef = rows.filter((r) => r.kind === "default").length, nOvr = rows.filter((r) => r.kind === "override").length;
   $("#ev-note").innerHTML = (useDefaults() ? `${nDef} from desk defaults, ${nOvr} overridden. ` +
@@ -1403,23 +1438,49 @@ async function loadDefEvents() {
   } catch { app.defEvents = []; }
   if (app.tab === "weights") renderEvents();
 }
-// interpolated ATM and overnight forward on each event expiry (draft), filled into the Events table in place
+// interpolated ATM and overnight forward on each event expiry (draft), filled into the Events table in place,
+// with their change since an earlier EOD (personal pref ev_cmp: "" = off, the default, prev, week or date)
 let evvSeq = 0, evvTimer = null;
+function evCmp() {
+  const kind = ["prev", "week", "date"].includes(app.prefs.ev_cmp) ? app.prefs.ev_cmp : "";
+  $("#ev-cmp").value = kind;
+  $("#ev-cmp-date").hidden = !kind;
+  if (kind === "date" && !$("#ev-cmp-date").value && app.prefs.ev_cmp_date) $("#ev-cmp-date").value = app.prefs.ev_cmp_date;
+  const day = kind ? eodRefDay(kind, $("#ev-cmp-date")) : null;
+  if (!day) { $("#ev-cmp-date").title = "The day whose EOD to compare with"; return null; }
+  const p = (n) => String(n).padStart(2, "0");
+  return { ref_before: new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).toISOString(),
+    ref_day: `${day.getFullYear()}-${p(day.getMonth() + 1)}-${p(day.getDate())}` };
+}
 function loadEventVols() {
   clearTimeout(evvTimer);
   evvTimer = setTimeout(async () => {
     const pair = app.current, seq = ++evvSeq, today = isoToday();
     const dates = [...new Set([...$$("#events td.evvol[data-v=atm]")].map((c) => c.dataset.vdate))].filter((d) => d > today).slice(0, MAX_TEST_DATES);
     if (!pair || !dates.length) return;
-    let rows;
-    try { rows = (await api(`/api/pairs/${pair}/testdates`, { dates, state: app.dirty ? app.draft : null })).rows; }
-    catch { return; }
+    let rows, res;
+    const ref = evCmp();
+    try {
+      res = await api(`/api/pairs/${pair}/testdates`, { dates, state: app.dirty ? app.draft : null, ...(ref || {}) });
+      rows = res.rows;
+    } catch { return; }
     if (seq !== evvSeq || pair !== app.current) return;
     const by = Object.fromEntries(rows.map((r) => [r.date, r]));
+    const rec = res.ref, eod = ref && `EOD ${new Date(ref.ref_day + "T12:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}` +
+      (rec ? ` (v${rec.version}, ${localTime(rec.ts)} by ${rec.user})` : "");
+    if (ref) $("#ev-cmp-date").title = rec ? `Compared with the ${eod}. Pick another day to compare with it` : `${pair} was not published before the end of that day`;
+    const delta = (c, now, was, what) => {
+      const d = now != null && was != null ? now - was : null, on = d != null && Math.abs(d) >= 0.0005;
+      c.textContent = d == null ? "" : on ? (d > 0 ? "+" : "") + fmt(d, 3) : "0.000";
+      c.classList.toggle("up", on && d > 0); c.classList.toggle("down", on && d < 0);
+      c.title = was == null ? `No ${what} at the ${eod || "EOD"}` : `${what}: ${fmt(was, 3)} at the ${eod}, now ${fmt(now, 3)}`;
+    };
     for (const c of $$("#events td.evvol")) {
       const r = by[c.dataset.vdate]; if (!r) continue;
       if (c.dataset.v === "atm") { c.textContent = fmt(r.atm, 3); c.title = `ATM to ${r.date}${app.dirty ? ` (draft; published ${fmt(r.published, 3)})` : ""}`; }
-      else { c.textContent = fmt(r.on_fwd, 3); c.title = `Forward vol ${r.on_from} → ${r.date}: the vol of this expiry day alone`; }
+      else if (c.dataset.v === "on") { c.textContent = fmt(r.on_fwd, 3); c.title = `Forward vol ${r.on_from} → ${r.date}: the vol of this expiry day alone`; }
+      else if (c.dataset.v === "datm") delta(c, r.atm, r.ref_atm, `ATM to ${r.date}`);
+      else delta(c, r.on_fwd, r.ref_on_fwd, `O/N fwd to ${r.date}`);
     }
   }, 150);
 }
@@ -1484,6 +1545,7 @@ function renderTestDates(err) {
   });
   const nq = rows.filter((r, i) => extFwd[i] != null && !Number.isNaN(extFwd[i])).length;
   $("#td-calib").disabled = !nq;
+  $("#td-clear-q").disabled = !Object.keys(qs).length;
   $("#td-floor").checked = app.prefs.td_no_negative !== false;
   $("#td-calib").title = nq ? `Set the event weights so the forward vol between each two consecutive quoted dates matches the external quotes (${nq} interval${nq > 1 ? "s" : ""})`
     : "Type bid/offer on at least two consecutive test dates";
@@ -1823,6 +1885,16 @@ function wireWeights() {
   $("#td-date").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#td-add").click(); });
   $("#td-events").onclick = addEventTestDates;
   $("#td-clear").onclick = () => setTestDates([]);
+  $("#ev-cmp").onchange = (e) => { app.prefs.ev_cmp = e.target.value; savePrefs(); renderEvents(); };
+  $("#ev-cmp-date").onchange = (e) => {
+    if (!e.target.value) return;
+    app.prefs.ev_cmp = "date"; app.prefs.ev_cmp_date = e.target.value; savePrefs(); renderEvents();
+  };
+  $("#td-clear-q").onclick = () => {       // new quotes a few days later on the same dates
+    if (!Object.keys(testQuotes()).length) return;
+    app.prefs.test_quotes[app.current] = {};
+    savePrefs(); renderTestDates();
+  };
   $("#td-range").onclick = addTestDateRange;
   $("#td-from").addEventListener("change", () => { if (!$("#td-to").value || $("#td-to").value < $("#td-from").value) $("#td-to").value = $("#td-from").value; });
   $("#td-calib").onclick = calibrateTestQuotes;
@@ -2147,16 +2219,17 @@ const chFields = () => [
   ...allDeltas().map((d) => ({ f: `rr${d}`, label: `RR ${d}D`, dp: 3 })),
   ...allDeltas().map((d) => ({ f: `bf${d}`, label: `BF ${d}D`, dp: 3 })),
 ];
-function chRefDay() {
+// the day to compare with: prev(ious business day), week (ago) or the date typed in dateEl (filled in for the others)
+function eodRefDay(kind, dateEl) {
   const d = new Date(); d.setHours(0, 0, 0, 0);
-  const kind = $("#ch-ref").value;
-  if (kind === "date") return $("#ch-date").value ? new Date($("#ch-date").value + "T00:00") : null;
+  if (kind === "date") return dateEl.value ? new Date(dateEl.value + "T00:00") : null;
   d.setDate(d.getDate() - (kind === "week" ? 7 : 1));
   while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);    // Monday: Friday's EOD
   const p = (n) => String(n).padStart(2, "0");
-  $("#ch-date").value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  dateEl.value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   return d;
 }
+const chRefDay = () => eodRefDay($("#ch-ref").value, $("#ch-date"));
 let chSeq = 0;
 async function loadChanges() {
   const day = chRefDay(), seq = ++chSeq;
@@ -2429,6 +2502,10 @@ function wire() {
   grid.addEventListener("change", (e) => {
     if (!e.target.dataset.lock) return;
     setLock(e.target.dataset.lock, e.target.checked);
+    if (e.target.dataset.lock === "skew_wings") {      // columns in or out; unticked, their own skews go
+      if (!e.target.checked) for (const r of Object.values(app.draft.tenors)) for (const f of Object.keys(OWN_SKEW)) r[f] = null;
+      buildGrid();
+    }
     changed(); renderGrid(); renderMarket();
   });
   grid.addEventListener("focusin", (e) => {
@@ -2452,7 +2529,7 @@ function wire() {
       if (!q || q.mid == null) { showBanner(`No market quote for ${t} ${f.toUpperCase()}.`, [["OK", () => hideBanner()]]); return; }
       setFromMarket(t, f, q.mid);
       const col = visibleCols().find((c) => c.f === f), v = app.draft.tenors[t][f];
-      el.value = col?.skew && !v ? "" : fmt(v == null ? v : rrSign(f) * v, col?.dp ?? 3);
+      el.value = cellText(col, f, v);
       el.select(); changed(); renderGrid();
     }
     else if (e.key === "Escape") {
@@ -2462,7 +2539,7 @@ function wire() {
       else revertDraftValue(t, f === "psprd" ? "atm" : f);
       const col = visibleCols().find((c) => c.f === f);
       el.value = f === "psprd" ? fmt(app.draft.follow_parent && row.psprd != null ? row.psprd : parentSpread(t, row.atm), 3)
-        : col?.skew && !row[f] ? "" : fmt(row[f] == null ? row[f] : rrSign(f) * row[f], col?.dp ?? 3);
+        : cellText(col, f, row[f]);
       e.preventDefault(); el.select(); changed();     // all selected, ready to type over
     }
   });
@@ -2572,7 +2649,7 @@ function wire() {
     app.draft.skew_expiry = d.toISOString().replace(/\.\d+Z$/, "+00:00"); renderSkewExpiry(); changed();
   };
   $("#skew-clear").onclick = () => {
-    for (const t of app.tenors) Object.assign(app.draft.tenors[t], { skew_atm: 0, skew_rr: 0, skew_bf: 0 });
+    for (const t of app.tenors) Object.assign(app.draft.tenors[t], { skew_atm: 0, skew_rr: 0, skew_bf10: 0, skew_rr10: null, skew_bf25: null });
     app.draft.skew_expiry = null; renderSkewExpiry(); renderGrid(); changed();
   };
 

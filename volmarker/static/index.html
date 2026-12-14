@@ -119,6 +119,9 @@
           <div class="card">
             <div class="cardhead"><b>Events</b><span class="muted">Added on top of the day weight (e.g. 0.8 → 1.8)</span>
               <div class="spacer"></div>
+              <span class="lbl" title="Change of the ATM and the O/N fwd (the event day's own vol) on each expiry since the EOD of an earlier day: that day's published version, valued on that day">Δ vs EOD</span>
+              <select id="ev-cmp"><option value="">off</option><option value="prev">previous day</option><option value="week">a week ago</option><option value="date">a date</option></select>
+              <input id="ev-cmp-date" type="date" title="The day whose EOD to compare with">
               <label class="check" title="Calendar events in this pair's currencies get the desk default weight (table at the bottom)"><input id="ev-usedef" type="checkbox"> Desk defaults</label>
               <button id="ev-reset" title="Back to the calendar events (Bloomberg imports and manual events) with the desk default weights: removes this pair's own and calibrated events in the draft">Reset</button>
               <button id="ev-add">+ Event</button></div>
@@ -130,7 +133,8 @@
           <div class="cardhead"><b>Test dates</b><span class="muted">Interpolated ATM on your own expiry dates, live with the draft</span></div>
           <div class="toolbar">
             <button id="td-events" class="ghost" title="Add the expiry dates of the upcoming events (next 3 months) and the weekday before and after each (Mon–Fri; holidays are not skipped)">+ Event dates</button>
-            <button id="td-clear" class="ghost">Clear</button>
+            <button id="td-clear" class="ghost" title="Remove all test dates (and their quotes)">Clear dates</button>
+            <button id="td-clear-q" class="ghost" title="Empty the Ext bid/offer columns, keeping the dates, to type new quotes">Clear quotes</button>
             <button id="td-calib" disabled>Calibrate to quotes</button>
             <label class="check" title="Ticked: no event weight below zero; the calibration is then a best fit that changes weights as little as the quotes allow. Unticked: exact fit to every quote, negative weights included"><input id="td-floor" type="checkbox"> No negative weights</label>
             <input id="td-date" type="date" title="Add an expiry date">
@@ -141,7 +145,7 @@
           </div>
           <div class="gridwrap tall"><table id="td-table" class="grid small"></table></div>
           <p class="muted small">Fwd = forward vol from the row above (from today for the first row). Draft vs published: edit weights or marks and watch the ATM move. Test dates are saved for you, per pair.<br>
-          Ext bid/offer: ATM quotes from an outside platform (e.g. a bank's single-dealer tool), saved for you with the test dates. <b>Calibrate to quotes</b> makes our ATM follow the external quotes at a shift: on quoted tenor expiries (tagged 1W, 1M, …) the shift is your mark minus their mid, in between it is interpolated, and the event weight between each two consecutive quoted dates is set so our ATM lands on their mid plus the shift. Quote every day of the next weeks plus the pillar dates on either side to fit each day; the level stays with your ATM marks (see "vs mid"). With <i>No negative weights</i> (default) it is a best fit that ignores rounding in the quotes; untick it for an exact fit.</p>
+          Ext bid/offer: ATM quotes from an outside platform (e.g. a bank's single-dealer tool), saved for you with the test dates. <b>Calibrate to quotes</b> makes our ATM follow the external quotes at a shift: on quoted tenor expiries (tagged 1W, 1M, …) the shift is your mark minus their mid, in between it is interpolated, and the event weight between each two consecutive quoted dates is set so our ATM lands on their mid plus the shift. Quote every day of the next weeks plus the pillar dates on either side to fit each day; the level stays with your ATM marks (see "vs mid"). With <i>No negative weights</i> (default) it is a best fit that ignores rounding in the quotes; untick it for an exact fit. <b>Clear quotes</b> empties the quotes and keeps the dates, to type fresh quotes a few days later; <b>Clear dates</b> removes the dates and their quotes.</p>
         </div>
         <div class="card" id="dailies-card">
           <div class="cardhead"><b>Market dailies (FMD)</b>

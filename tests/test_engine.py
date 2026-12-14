@@ -68,6 +68,39 @@ class TestSurface(unittest.TestCase):
         r = resolve(s)["1M"]
         self.assertAlmostEqual(r["quoted"]["atm"], 7.0)
 
+    def test_bf_skew_on_10d_and_own_wing_skews(self):
+        s = flat_state("EURUSD", 7.0, rr25=-0.5, rr10f=2.0, bf25=0.2, bf10f=4.0, skew_rr=0.1, skew_bf10=0.2)
+        q = resolve(s)["1M"]["quoted"]
+        self.assertAlmostEqual(q["rr25"], -0.4)
+        self.assertAlmostEqual(q["rr10"], -1.0 + 0.2)            # 25D RR skew x factor
+        self.assertAlmostEqual(q["bf10"], 0.8 + 0.2)             # typed on the 10D BF
+        self.assertAlmostEqual(q["bf25"], 0.2 + 0.05)            # 10D BF skew / factor
+        # own skews are dropped without skew_wings ...
+        s["tenors"]["1M"].update(skew_rr10=0.5, skew_bf25=0.0)
+        s2 = clean_state(s)
+        self.assertIsNone(s2["tenors"]["1M"]["skew_rr10"])
+        self.assertAlmostEqual(resolve(s2)["1M"]["quoted"]["rr10"], -0.8)
+        # ... and used with it (an own 0 is a value, not "follow")
+        s["skew_wings"] = True
+        q = resolve(clean_state(s))["1M"]["quoted"]
+        self.assertAlmostEqual(q["rr10"], -1.0 + 0.5)
+        self.assertAlmostEqual(q["bf25"], 0.2)
+        self.assertAlmostEqual(q["bf10"], 1.0)
+        self.assertAlmostEqual(q["rr25"], -0.4)
+
+    def test_old_bf_skew_quotes_the_same(self):
+        # before 2026-12 the BF skew was on the 25D and the 10D got it x factor
+        s = flat_state("EURUSD", 7.0, bf25=0.2, bf10f=3.0)
+        old = copy.deepcopy(s)
+        for r in old["tenors"].values():
+            r.pop("skew_bf10"); r.pop("skew_rr10"); r.pop("skew_bf25")
+            r["skew_bf"] = 0.1
+        for rec in (old, clean_state(old)):                      # raw from the history, and cleaned
+            q = resolve(rec)["1M"]["quoted"]
+            self.assertAlmostEqual(q["bf25"], 0.3)
+            self.assertAlmostEqual(q["bf10"], 0.6 + 0.3)
+        self.assertAlmostEqual(clean_state(old)["tenors"]["1M"]["skew_bf10"], 0.3)
+
     def test_factor_lock(self):
         s = flat_state("EURUSD", 7.0, rr25=-0.5, rr10f=2.0)
         self.assertAlmostEqual(s["tenors"]["1M"]["rr10"], -1.0)   # locked by default
@@ -791,6 +824,16 @@ class TestEventDefaults(unittest.TestCase):
             self.assertEqual(row["events"], ["big (+3)"])
             c = svc.curve("EURUSD", draft)
             self.assertTrue(any(p[2] != p[1] for p in c["points"]))
+            # an earlier EOD, valued on its own day: v2, without the draft's event
+            soon = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+            r = svc.test_dates("EURUSD", [d.isoformat()], draft, soon, (today - timedelta(days=7)).isoformat())
+            self.assertEqual(r["ref"]["version"], 2)
+            row = r["rows"][0]
+            self.assertIsNotNone(row["ref_atm"])
+            self.assertGreater(row["on_fwd"], row["ref_on_fwd"] + 1)       # the event day's vol went up
+            r = svc.test_dates("EURUSD", [d.isoformat()], None, "2000-01-02T00:00:00+00:00", "2000-01-01")
+            self.assertIsNone(r["ref"])
+            self.assertIsNone(r["rows"][0]["ref_atm"])
 
 
 class TestMoveWithParent(unittest.TestCase):

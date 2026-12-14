@@ -167,7 +167,8 @@ def make_handler(svc: Service):
                     return self._json(svc.save_settings(m.group(1), body["state"], body.get("expected_version")))
                 m = re.fullmatch(r"/api/pairs/([A-Z]{6})/testdates", p)
                 if m:
-                    return self._json(svc.test_dates(m.group(1), body.get("dates") or [], body.get("state")))
+                    return self._json(svc.test_dates(m.group(1), body.get("dates") or [], body.get("state"),
+                                                     body.get("ref_before"), body.get("ref_day")))
                 if p == "/api/alerts/ack":
                     return self._json({"acked": svc.ack_alerts(body.get("keys"), body.get("pair"))})
                 if p == "/api/pairs":

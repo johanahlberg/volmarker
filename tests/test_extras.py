@@ -100,7 +100,7 @@ class TestModel(unittest.TestCase):
         s = clean_state(surface("EURUSD"))
         self.assertEqual(list(s["tenors"]), TENORS)
         self.assertEqual(set(s["tenors"]["1M"]), {"atm", "spread", "rr25", "rr10f", "rr10", "bf25", "bf10f", "bf10",
-                                                 "corr", "psprd", "skew_atm", "skew_rr", "skew_bf"})
+                                                 "corr", "psprd", "skew_atm", "skew_rr", "skew_bf10", "skew_rr10", "skew_bf25"})
         self.assertIsNone(s["deltas"])
         self.assertIsNone(s["extra_tenors"])
 

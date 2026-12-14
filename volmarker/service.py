@@ -44,7 +44,7 @@ def _atms(rec: dict) -> dict[str, float | None]:
 
 STATE_KEYS = ["pair", "mode", "bases", "key", "skew_expiry", "weights", "atm_type",
               "lock_rr10f", "lock_bf10f", "follow_market", "alert_tol", "alert_tenors", "alerts_off", "alerts_smile_off", "group", "spread_ref", "follow_parent", "cut", "dc_factor", "excel", "rr_put", "inverse", "market_source", "follow_bases",
-              "deltas", "extra_tenors", "removed_tenors", "wing_locks", "tenors"]
+              "skew_wings", "deltas", "extra_tenors", "removed_tenors", "wing_locks", "tenors"]
 LEADER_STALE = 45.0
 LEADER_FIRST_SIGHT_S = 300.0   # a leader heartbeat this old by the clocks is gone at once
 FEED_STALE = 15.0
@@ -619,9 +619,32 @@ class Service:
             out["events"] = events
         return out
 
-    def test_dates(self, pair: str, dates: list[str], draft: dict | None = None) -> dict:
+    def _on_vols(self, pair: str, rec: dict, today: date, ds: list[date], cal, holidays):
+        """ATM to each date and its overnight forward (the vol of that expiry day alone, from the
+        expiry before it), for a version valued on `today`; also the weights and the previous expiries."""
+        w = self.effective_weights(pair, rec.get("weights"), cal, holidays, rec)
+        prev = {}
+        for d in ds:
+            p = d - timedelta(days=1)
+            while not is_expiry_day(p):
+                p -= timedelta(days=1)
+            prev[d] = p
+        v = interpolate_atm(pair, _atms(rec), today, sorted(set(ds) | {p for p in prev.values() if p > today}), w, holidays)
+        on = {}
+        for d in ds:
+            vol, p, n = v.get(d), prev[d], (d - today).days
+            pv, pn = (v.get(p), (p - today).days) if p > today else (0.0, 0)
+            if vol is not None and pv is not None:
+                on[d] = max(vol ** 2 * n - pv ** 2 * pn, 0) / (n - pn)
+                on[d] = on[d] ** 0.5
+        return v, on, prev, w
+
+    def test_dates(self, pair: str, dates: list[str], draft: dict | None = None,
+                   ref_before: str | None = None, ref_day: str | None = None) -> dict:
         """Interpolated ATM on trader-chosen expiry dates, for the draft and the
-        published version, with the weighted days and the forward vol between rows."""
+        published version, with the weighted days and the forward vol between rows.
+        With ref_before (an ISO moment) and ref_day (its day), also the version published last
+        before that moment (an EOD), valued on its own day: ref_atm and ref_on_fwd per date."""
         pub = self.get(pair)
         if pub is None:
             raise ValueError(f"Unknown pair {pair}")
@@ -632,18 +655,15 @@ class Service:
         if not ds:
             return {"rows": []}
         holidays, cal = self.store.load_calendar()
-        ccys = split_pair(pair)
-        w = self.effective_weights(pair, rec.get("weights"), cal, holidays, rec)
+        v, on, prev, w = self._on_vols(pair, rec, today, ds, cal, holidays)
         wp = self.effective_weights(pair, pub.get("weights"), cal, holidays, pub)
-        # the expiry before each date (Mon-Fri, holidays count), for the overnight forward: that day's own vol
-        prev = {}
-        for d in ds:
-            p = d - timedelta(days=1)
-            while not is_expiry_day(p):
-                p -= timedelta(days=1)
-            prev[d] = p
-        v = interpolate_atm(pair, _atms(rec), today, sorted(set(ds) | {p for p in prev.values() if p > today}), w, holidays)
         vp = interpolate_atm(pair, _atms(pub), today, ds, wp, holidays)
+        ref, rv, ron = None, {}, {}
+        if ref_before:
+            rday = date.fromisoformat(ref_day) if ref_day else today - timedelta(days=7)
+            ref = self.store.as_of(pair, datetime.fromisoformat(ref_before.replace("Z", "+00:00")))
+            if ref is not None and rday < today:
+                rv, ron, _, _ = self._on_vols(pair, ref, rday, ds, cal, holidays)
         cum = cumulative_weights(pair, today, ds[-1], w, holidays)
         evs: dict[str, list] = {}
         for e in w["events"]:
@@ -659,11 +679,7 @@ class Service:
             if tv is not None and prev_tv is not None and n > prev_n:
                 fwd = max(tv - prev_tv, 0) * 365 / (n - prev_n)
                 fwd = fwd ** 0.5
-            on_fwd, p = None, prev[d]
-            pv, pn = (v.get(p), (p - today).days) if p > today else (0.0, 0)
-            if vol is not None and pv is not None:
-                on_fwd = max(vol ** 2 * n - pv ** 2 * pn, 0) / (n - pn)
-                on_fwd = on_fwd ** 0.5
+            on_fwd, p = on.get(d), prev[d]
             iso = d.isoformat()
             after = [t for t in tenors if tdates[t] >= d]
             rows.append({
@@ -674,9 +690,13 @@ class Service:
                 "between": after[0] if after else tenors[-1],
                 "pillar": next((t for t in tenors if tdates[t] == d), None),
                 "events": [f"{e['desc']} ({e['weight']:+g})" for e in evs.get(iso, [])],
+                "ref_atm": rv.get(d), "ref_on_fwd": ron.get(d),
             })
             prev_n, prev_tv = n, tv
-        return {"rows": rows}
+        out = {"rows": rows}
+        if ref_before:
+            out["ref"] = ref and {k: ref.get(k) for k in ("version", "ts", "user", "source")}
+        return out
 
     def calibrate_test_quotes(self, pair: str, quotes: list[dict], draft: dict | None = None,
                               floor: bool = True) -> dict:
@@ -1652,7 +1672,9 @@ class Service:
             if exp and now >= exp:
                 state = {k: copy.deepcopy(rec.get(k)) for k in STATE_KEYS}
                 for row in state["tenors"].values():
-                    row["skew_atm"] = row["skew_rr"] = row["skew_bf"] = 0.0
+                    row["skew_atm"] = row["skew_rr"] = row["skew_bf10"] = 0.0
+                    row["skew_rr10"] = row["skew_bf25"] = None
+                    row.pop("skew_bf", None)          # a record from before 2026-12
                 state["skew_expiry"] = None
                 try:
                     self.publish(pair, state, rec["version"], "skew expired", "skew-expiry")
