@@ -667,6 +667,7 @@ function moveFocus(el, dRow) {
 let previewTimer = null, previewSeq = 0;
 function changed() {
   app.dirty = true;
+  defaultSkewExpiry();
   updateButtons();
   if (app.tab === "weights") weightsCalc();
   previewSeq++;                    // a preview still in flight was computed from the old draft: drop it
@@ -705,6 +706,7 @@ function updateButtons() {
   $("#discard").disabled = !app.dirty;
   $("#publish").textContent = pd ? "Publish ●" : "Publish";
   $("#publish").title = pd && sd ? "Publishes your edits and the unsaved settings (Ctrl/Cmd+S)" : "Ctrl/Cmd+S";
+  wxButton();
 }
 
 async function publish() {
@@ -724,6 +726,7 @@ async function publish() {
     $("#comment").value = "";
     await reloadView();
     await loadPairs();
+    return true;
   } catch (e) {
     if (e.status === 409) {
       const l = e.data.latest;
@@ -735,6 +738,7 @@ async function publish() {
       showBanner(`Publish failed: ${esc(e.message)}`, [], "error");
     }
     updateButtons();
+    return false;
   } finally { app.publishing = false; }
 }
 async function rebase(latest) {
@@ -788,6 +792,21 @@ function renderHeader() {
 function renderWarnings() {
   const w = app.preview.warnings || [];
   $("#warnings").innerHTML = w.length ? w.map((x) => `<li>${esc(x)}</li>`).join("") : `<li class="ok">✓ No issues</li>`;
+}
+// a skew typed without an expiry expires at 17:30 today (the next weekday once 17:30 has passed),
+// unless the published version already skews or the expiry was emptied by hand (= never)
+const SKEW_F = ["skew_atm", "skew_rr", "skew_bf10", "skew_rr10", "skew_bf25"];
+const hasSkew = (st) => Object.values(st?.tenors || {}).some((r) => SKEW_F.some((f) => r?.[f]));
+function skewEod() {
+  const d = new Date(); d.setHours(17, 30, 0, 0);
+  if (d <= new Date()) do d.setDate(d.getDate() + 1); while (d.getDay() === 0 || d.getDay() === 6);
+  return d.toISOString().replace(/\.\d+Z$/, "+00:00");
+}
+function defaultSkewExpiry() {
+  const d = app.draft;
+  if (!d || d.skew_expiry || app.skewNever === d || !hasSkew(d)) return;
+  if (app.published?.pair === d.pair && hasSkew(app.published) && !app.published.skew_expiry) return;
+  d.skew_expiry = skewEod(); renderSkewExpiry();
 }
 function renderSkewExpiry() {
   const v = app.draft.skew_expiry;
@@ -1376,7 +1395,27 @@ function eventRows() {
   return rows.sort((a, b) => !!b.pending - !!a.pending || a.date.localeCompare(b.date) ||
     (a.kind === "deleted") - (b.kind === "deleted") || ccyOrder.indexOf(a.ccy) - ccyOrder.indexOf(b.ccy));
 }
+// events a trader flags (click the name): shaded and bold in the pair it was flagged in, until unflagged or past
+const evFlagKey = (r) => `${r.date}|${r.ccy || ""}|${r.desc || r.defDesc || ""}`;
+function evFlags() {
+  const all = app.prefs.ev_flags;
+  return new Set(all && !Array.isArray(all) ? all[app.current] || [] : []);
+}
+function toggleEvFlag(key) {
+  const today = isoToday(), f = evFlags();
+  if (f.has(key)) f.delete(key); else f.add(key);
+  const all = app.prefs.ev_flags && !Array.isArray(app.prefs.ev_flags) ? app.prefs.ev_flags : {};
+  all[app.current] = [...f];
+  for (const pr of Object.keys(all)) {          // past flags go, in every pair
+    all[pr] = all[pr].filter((k) => k.slice(0, 10) >= today);
+    if (!all[pr].length) delete all[pr];
+  }
+  app.prefs.ev_flags = all;
+  savePrefs();
+  return f.has(key);
+}
 function renderEvents() {
+  const flags = evFlags();
   const today = isoToday(), all = eventRows(), cmp = !!evCmp();
   const rows = all.filter((r) => r.pending || (r.date >= today && (r.kind !== "deleted" || app.evShowDeleted)));
   const past = all.filter((r) => r.date < today && r.kind !== "default" && r.kind !== "deleted").length;
@@ -1396,8 +1435,14 @@ function renderEvents() {
       const date = r.kind === "pair" ? `<input class="ev evdate" ${attrs} data-k="date" value="${r.date}" placeholder="yyyy-mm-dd" maxlength="10" size="10" title="Expiry date, yyyy-mm-dd">` : r.date;
       const breakdown = (r.parts || []).length > 1 ? r.parts.map((x) => `${x.desc}  ${fmt(x.weight, 2)}`).join("\n") + `\n= ${fmt(r.def, 2)}` : "";
       const shown = r.ccy && (r.desc || "").startsWith(r.ccy + " ") ? r.desc.slice(4) : r.desc;
-      const desc = r.kind === "default" || r.kind === "deleted" ? `<span class="muted" title="${esc(r.kind === "deleted" ? `Deleted for this pair: not in the curve, Fenics or Front Arena. ↺ brings it back with weight ${fmt(r.weight, 2)}` : breakdown || "Desk default")}">${esc(shown)}</span>`
-        : `<input class="ev" ${attrs} data-k="desc" value="${esc(r.desc)}" placeholder="${esc(r.defDesc || "")}">`;
+      // the name: click flags it; an editable one (the pair's own or an override) is typed in after a double click
+      const fk = evFlagKey(r), flagged = !r.pending && flags.has(fk);
+      const editing = r.pending || (r.idx && app.evEditDesc === r.idx[0]);
+      const name = r.desc || r.defDesc || "", nameShown = r.ccy && name.startsWith(r.ccy + " ") ? name.slice(4) : name;
+      const flagHint = flagged ? "Click to unflag" : `Click to flag it in ${app.current} (shaded and bold until it has passed)`;
+      const desc = r.kind === "default" || r.kind === "deleted" ? `<span class="ev-name muted" data-flag="${esc(fk)}" title="${esc((r.kind === "deleted" ? `Deleted for this pair: not in the curve, Fenics or Front Arena. ↺ brings it back with weight ${fmt(r.weight, 2)}` : breakdown || "Desk default") + "\n" + flagHint)}">${esc(shown)}</span>`
+        : editing ? `<input class="ev" ${attrs} data-k="desc" value="${esc(r.desc)}" placeholder="${esc(r.defDesc || "")}">`
+        : `<span class="ev-name" data-flag="${esc(fk)}" data-edit="${i}" title="${esc(flagHint + ". Double-click to edit the name")}">${esc(nameShown) || '<span class="muted">–</span>'}</span>`;
       const delDef = `<button class="ghost ev-deldef" tabindex="-1" data-date="${r.date}" data-ccy="${r.ccy}" data-idx="${(r.idx || []).join(",")}" data-w="${r.weight}" data-desc="${esc(r.desc)}" title="Delete this desk default for ${app.current}, keeping its weight (Show deleted, ↺ brings it back)">✕</button>`;
       const act = r.kind === "pair" ? `<button class="ghost ev-del" tabindex="-1" data-idx="${r.idx.join(",")}"${r.pending ? "" : ' data-own="1"'} title="${r.pending ? "Remove" : "Delete, keeping its weight (Show deleted, ↺ brings it back)"}">✕</button>`
         : r.kind === "override" ? `<button class="ghost ev-del" tabindex="-1" data-idx="${r.idx.join(",")}" title="Back to the desk default (${fmt(r.def, 2)})">↺</button>${delDef}`
@@ -1409,7 +1454,7 @@ function renderEvents() {
       const ccy = r.kind === "pair" ? `<select class="ev" ${attrs} data-k="ccy">${r.ccy ? "" : `<option value="" selected>–</option>`}${ccys.map((c) => `<option${c === r.ccy ? " selected" : ""}>${c}</option>`).join("")}</select>` : esc(r.ccy || "");
       const weight = r.kind === "deleted" ? `<td class="muted">${fmt(r.weight, 2)}</td>`
         : `<td><input class="ev num${r.kind === "override" ? " ovr" : ""}" ${attrs} data-k="weight" value="${fmt(r.weight, 2)}"${r.pending ? ' placeholder="weight"' : ""} title="${r.kind === "default" ? "Desk default; type to override for this pair" : r.kind === "override" ? "Overrides the desk default for this pair" : "This pair's own event"}"></td>`;
-      return `<tr class="ev-${r.kind}${r.pending ? " newrow" : ""}"${r.pending ? ' title="New: type the date, currency, description and weight. Sorted into place once all are filled in and you leave the row"' : ""}><td class="tn">${date}</td><td class="tn">${wd(r.date)}</td><td class="tn small${rel && rel.slice(0, 10) !== r.date ? " moved" : ""}" title="${esc(relTitle)}">${esc(relTxt)}</td><td class="tn">${ccy}</td><td class="tn">${desc}</td>
+      return `<tr class="ev-${r.kind}${r.pending ? " newrow" : ""}${flagged ? " ev-flag" : ""}"${r.pending ? ' title="New: type the date, currency, description and weight. Sorted into place once all are filled in and you leave the row"' : ""}><td class="tn">${date}</td><td class="tn">${wd(r.date)}</td><td class="tn small${rel && rel.slice(0, 10) !== r.date ? " moved" : ""}" title="${esc(relTitle)}">${esc(relTxt)}</td><td class="tn">${ccy}</td><td class="tn">${desc}</td>
         <td class="muted"${breakdown ? ` title="${esc(breakdown)}"` : ""}>${r.def == null ? "" : fmt(r.def, 2) + (breakdown ? " Σ" : "")}</td>
         ${weight}
         ${dayTotal(r, k)}<td>${act}</td></tr>`;
@@ -1559,9 +1604,11 @@ function renderTestDates(err) {
         `<td><input class="tq num" data-date="${r.date}" data-k="offer" value="${q.offer ?? ""}" inputmode="decimal" autocomplete="off"></td>` +
         `<td class="${vm == null ? "muted" : ""}">${vm == null ? "" : (vm > 0 ? "+" : "") + fmt(vm, 2)}</td>` +
         `<td${ef != null && r.fwd != null && Math.abs(ef - r.fwd) >= 0.05 ? ' class="chg"' : ""}>${Number.isNaN(ef) ? '<span class="warn" title="The quotes imply negative forward variance">neg.</span>' : fmt(ef, 3)}</td>`;
+      const prev = rows[i - 1], gap = prev && (new Date(r.date + "T12:00:00") - new Date(prev.date + "T12:00:00")) > 1.5 * 864e5;
       let d = r.atm != null && r.published != null ? r.atm - r.published : null;
       if (d != null && Math.abs(d) < 0.0005) d = 0;
-      return `<tr${r.good_day ? "" : ' class="muted" title="Weekend: no expiry"'}><td class="tn">${r.date}${r.pillar ? ` <span class="tag" title="Expiry of the ${r.pillar} mark: quote it to set the shift to the external quotes from your mark">${r.pillar}</span>` : ""}</td><td class="tn">${r.weekday}</td><td>${r.days}</td>
+      // a gap between date groups: an empty row of its own, so there is a line above and below it
+      return `${gap ? `<tr class="td-gap" aria-hidden="true"><td colspan="${dirty ? 15 : 13}"></td></tr>` : ""}<tr class="${r.good_day ? "" : "muted"}"${r.good_day ? "" : ' title="Weekend: no expiry"'}><td class="tn">${r.date}${r.pillar ? ` <span class="tag" title="Expiry of the ${r.pillar} mark: quote it to set the shift to the external quotes from your mark">${r.pillar}</span>` : ""}</td><td class="tn">${r.weekday}</td><td>${r.days}</td>
         <td>${fmt(r.weighted_days, 2)}</td><td>${fmt(r.day_weight, 2)}</td><td><b>${fmt(r.atm, 3)}</b></td>
         ${dirty ? `<td>${fmt(r.published, 3)}</td><td class="${d && Math.abs(d) >= 0.0005 ? "chg" : "muted"}">${d == null ? "" : (d > 0 ? "+" : "") + fmt(d, 3)}</td>` : ""}
         <td>${fmt(r.fwd, 3)}</td>${ext}<td class="tn small">${esc(r.events.join(", "))}</td>
@@ -1715,17 +1762,34 @@ function renderWeightsExport() {
     (x.changed ? ` · <b class="warn">weights changed since</b>` : " · up to date") +
     (x.copies?.length ? ` · also sent as ${x.copies.join(", ")}` : "");
   if (!$("#wx-user").value) $("#wx-user").value = fenicsUserDefault();
-  $("#wx-send").disabled = app.dirty;
-  $("#wx-send").title = app.dirty ? "Publish first: the published version is sent" : (x.url ? `POST to ${x.url}` : "No Fenics server set in config.json");
+  wxButton();
   $("#wx-table").innerHTML = `<thead><tr><th class="tn">Expiry</th><th class="tn">Ccy</th><th class="tn">Type</th><th class="tn">Event</th><th>Weight</th><th>Sent value</th></tr></thead><tbody>` +
     `<tr><td class="tn" colspan="4">Weekdays Mon–Sun · holiday ${app.current.slice(0, 3)} / ${app.current.slice(3)}</td><td colspan="2">${x.weekdays.map((v) => fmt(v, 2)).join(" ")} · ${fmt(x.holiday1, 2)} / ${fmt(x.holiday2, 2)}</td></tr>` +
     x.fenics.map((e) => `<tr><td class="tn">${e.date}</td><td class="tn">${e.ccy}</td><td class="tn">${e.type}</td><td class="tn">${esc(e.name)}</td><td>${fmt(e.weight, 3)}</td><td>${fmt(e.value, 4)}</td></tr>`).join("") + "</tbody>";
+}
+// with unpublished edits the button publishes them first, then sends the version just published
+const wxPublishes = () => !!app.dirty && !$("#publish").disabled;
+function wxButton() {
+  const b = $("#wx-send"); if (!b || b.dataset.busy) return;
+  const pub = wxPublishes();
+  b.disabled = false;
+  b.textContent = pub ? "Publish & send to Fenics & Front Arena" : "Send to Fenics & Front Arena";
+  b.title = (pub ? "Publishes your edits, then sends the new version. " : "") +
+    (app.wx?.url ? `POST to ${app.wx.url}` : "No Fenics server set in config.json");
 }
 async function sendWeights() {
   const username = $("#wx-user").value.trim(), password = $("#wx-pass").value;
   if (!password && !app.fenics?.logged_in) { $("#wx-msg").textContent = "User and password needed (or log in to Fenics)"; return; }
   if (!username && password) { $("#wx-msg").textContent = "User needed"; return; }
-  $("#wx-send").disabled = true; $("#wx-msg").textContent = "Sending…";
+  const b = $("#wx-send");
+  if (wxPublishes()) {
+    $("#wx-msg").textContent = "Publishing…"; $("#wx-msg").className = "muted";
+    b.disabled = true; b.dataset.busy = "1";
+    const ok = await publish();
+    delete b.dataset.busy;
+    if (!ok) { $("#wx-msg").textContent = "Not sent: the publish did not go through"; $("#wx-msg").className = "warn"; wxButton(); return; }
+  }
+  b.disabled = true; b.dataset.busy = "1"; $("#wx-msg").textContent = "Sending…"; $("#wx-msg").className = "muted";
   try {
     const r = await api(`/api/pairs/${app.current}/weights-export`, { username, password });
     $("#wx-msg").textContent = r.ok ? "Sent: Fenics accepted, Front Arena files written" : `Front Arena files written; Fenics: ${r.error}`;
@@ -1734,6 +1798,7 @@ async function sendWeights() {
     if (!r.ok && r.response) $("#wx-msg").title = r.response;
   } catch (e) { $("#wx-msg").textContent = `Failed: ${e.message}`; $("#wx-msg").className = "warn"; }
   $("#wx-pass").value = "";
+  delete b.dataset.busy;
   loadWeightsExport();
 }
 
@@ -1806,6 +1871,8 @@ function wireWeights() {
     changed(); rerenderKeepFocus($("#events"), renderEvents);
   });
   $("#events").addEventListener("click", (e) => {
+    const n = e.target.closest(".ev-name");
+    if (n) { n.closest("tr").classList.toggle("ev-flag", toggleEvFlag(n.dataset.flag)); return; }   // in place: a double click still lands
     const b = e.target, evs = (app.draft.weights.events ||= []);
     if (!b.matches(".ev-del, .ev-deldef, .ev-undel")) return;
     if (b.matches(".ev-undel")) {          // back with the weight it had: the pair's own event, or a desk default (overridden if it was)
@@ -1821,6 +1888,19 @@ function wireWeights() {
         weight: gone.reduce((t, e) => t + (Number(e.weight) || 0), 0), deleted: true, of: "own" });
     }
     changed(); renderEvents();
+  });
+  $("#events").addEventListener("dblclick", (e) => {
+    const n = e.target.closest(".ev-name[data-edit]"); if (!n) return;
+    app.evEditDesc = +n.dataset.edit; renderEvents();
+    const el = $(`#events input[data-k=desc][data-i="${n.dataset.edit}"]`);
+    if (el) { el.focus(); el.select(); }
+  });
+  $("#events").addEventListener("focusout", (e) => {       // done editing a name: back to text
+    if (app.evEditDesc == null || !e.target.matches("input[data-k=desc]")) return;
+    setTimeout(() => {
+      if (document.activeElement?.matches?.("#events input[data-k=desc]")) return;
+      app.evEditDesc = null; renderEvents();
+    }, 0);
   });
   $("#ev-note").addEventListener("click", (e) => {
     if (e.target.id === "ev-showdel") { app.evShowDeleted = !app.evShowDeleted; renderEvents(); return; }
@@ -1904,7 +1984,9 @@ function wireWeights() {
   $("#td-table").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !e.target.matches("input.tq")) return;
     e.preventDefault();
-    e.target.closest("tr").nextElementSibling?.querySelector("input.tq[data-k=bid]")?.select();
+    let tr = e.target.closest("tr").nextElementSibling;
+    while (tr?.classList.contains("td-gap")) tr = tr.nextElementSibling;     // over the gap between date groups
+    tr?.querySelector("input.tq[data-k=bid]")?.select();
   });
   $("#td-table").addEventListener("click", (e) => {
     if (e.target.matches(".td-del")) setTestDates(testDates().filter((d) => d !== e.target.dataset.date));
@@ -2642,11 +2724,11 @@ function wire() {
   // skew expiry
   $("#skew-exp").addEventListener("change", (e) => {
     app.draft.skew_expiry = e.target.value ? new Date(e.target.value).toISOString().replace(/\.\d+Z$/, "+00:00") : null;
+    app.skewNever = e.target.value ? null : app.draft;   // emptied by hand: the skew never expires
     changed();
   });
   $("#skew-eod").onclick = () => {
-    const d = new Date(); d.setHours(17, 0, 0, 0);
-    app.draft.skew_expiry = d.toISOString().replace(/\.\d+Z$/, "+00:00"); renderSkewExpiry(); changed();
+    app.draft.skew_expiry = skewEod(); renderSkewExpiry(); changed();
   };
   $("#skew-clear").onclick = () => {
     for (const t of app.tenors) Object.assign(app.draft.tenors[t], { skew_atm: 0, skew_rr: 0, skew_bf10: 0, skew_rr10: null, skew_bf25: null });

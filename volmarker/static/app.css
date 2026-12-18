@@ -1,4 +1,5 @@
 :root {
+  --flag: #fff0e3; --flag-ink: #7a3a0c; --flag-bar: #f08a3c;
   color-scheme: light;
   --plane: #f9f9f7;
   --surface: #fcfcfb;
@@ -34,7 +35,7 @@
     --plane: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --ink: #f0efec; --ink-2: #c3c2b7;
     --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10);
     --accent: #3987e5; --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181;
-    --dirty: #3d3110; --dirty-ink: #ffd77a; --calc: #151514;
+    --dirty: #3d3110; --dirty-ink: #ffd77a; --calc: #151514; --flag: rgba(255, 170, 110, 0.12); --flag-ink: #ffcfa8; --flag-bar: #ff9f5a;
     --up: #133d16; --up-ink: #8fe39a; --down: #45191a; --down-ink: #ffa3a3; --xt-bg: #172434;
   }
 }
@@ -43,7 +44,7 @@
   --plane: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --ink: #f0efec; --ink-2: #c3c2b7;
   --grid: #2c2c2a; --axis: #383835; --border: rgba(255, 255, 255, 0.10);
   --accent: #3987e5; --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181;
-  --dirty: #3d3110; --dirty-ink: #ffd77a; --calc: #151514;
+  --dirty: #3d3110; --dirty-ink: #ffd77a; --calc: #151514; --flag: rgba(255, 170, 110, 0.12); --flag-ink: #ffcfa8; --flag-bar: #ff9f5a;
   --up: #133d16; --up-ink: #8fe39a; --down: #45191a; --down-ink: #ffa3a3; --xt-bg: #172434;
 }
 
@@ -328,6 +329,14 @@ div.card.collapsed > :not(.cardhead) { display: none !important; }
 .grid tr.ev-deleted td:nth-child(5), .grid tr.ev-deleted td:nth-child(7) { text-decoration: line-through; }
 .grid tr.newrow td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .grid input.ovr { background: var(--dirty); color: var(--dirty-ink); }
+/* flagged events (per trader): peach and bold; the name is clicked to flag */
+#events .ev-name { cursor: pointer; }
+#events .ev-name:hover { text-decoration: underline dotted; }
+#events tr.ev-flag td { background: var(--flag); color: var(--flag-ink); font-weight: 700; }
+#events tr.ev-flag td:first-child { box-shadow: inset 3px 0 0 var(--flag-bar); }
+#events tr.ev-flag .ev-name.muted, #events tr.ev-flag td.muted { color: var(--flag-ink); }
+/* test dates: a gap where the dates jump (a weekend, or to the dates further out) */
+#td-table tr.td-gap td { height: 8px; padding: 0; background: var(--surface); }   /* an empty row: a line above and below */
 #events td.daytot { font-family: var(--mono); color: var(--muted); vertical-align: middle; }
 #events td.evvol { font-family: var(--mono); vertical-align: middle; }
 #events td.evvol.d { font-weight: 600; }

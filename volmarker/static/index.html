@@ -73,7 +73,7 @@
           <div class="toolbar-row">
             <span class="lbl">Skew expiry</span>
             <input id="skew-exp" type="datetime-local">
-            <button id="skew-eod" class="ghost" title="Expire skew at 17:00 today">EOD</button>
+            <button id="skew-eod" class="ghost" title="Expire skew at 17:30 today (the next weekday after 17:30)">EOD</button>
             <button id="skew-clear" class="ghost" title="Zero all skews">Clear</button>
           </div>
         </div>
@@ -110,6 +110,21 @@
       </div>
 
       <div data-panel="weights" hidden>
+        <div class="card" id="wx-card">
+          <div class="cardhead"><b>Send weights</b><span class="muted">published version → Fenics (XML poster) and Front Arena (FA_FX, FA_WS event files)</span>
+            <div class="spacer"></div><span id="wx-state" class="muted"></span></div>
+          <div class="toolbar">
+            <input id="wx-user" placeholder="Fenics user" autocomplete="username" size="12">
+            <input id="wx-pass" type="password" placeholder="Password" autocomplete="current-password" size="12">
+            <button id="wx-send" class="primary">Send to Fenics &amp; Front Arena</button>
+            <button id="wx-show" class="ghost">Show what is sent</button>
+            <span id="wx-msg" class="muted"></span>
+          </div>
+          <div id="wx-detail" hidden>
+            <div class="gridwrap tall"><table id="wx-table" class="grid small"></table></div>
+            <p class="muted small">Events on a holiday of their own currency go to Fenics as a holiday weight (holiday factor + event / (weekday × other holiday factor)), as in the Excel workbook. The password is passed on to Fenics and never stored.</p>
+          </div>
+        </div>
         <div class="card">
           <div class="cardhead"><b>Day weights</b><span class="muted">day weight = weekday weight × holiday factor of each currency on holiday + events</span>
             <div class="spacer"></div><span id="cut-note" class="muted small"></span></div>
@@ -147,6 +162,10 @@
           <p class="muted small">Fwd = forward vol from the row above (from today for the first row). Draft vs published: edit weights or marks and watch the ATM move. Test dates are saved for you, per pair.<br>
           Ext bid/offer: ATM quotes from an outside platform (e.g. a bank's single-dealer tool), saved for you with the test dates. <b>Calibrate to quotes</b> makes our ATM follow the external quotes at a shift: on quoted tenor expiries (tagged 1W, 1M, …) the shift is your mark minus their mid, in between it is interpolated, and the event weight between each two consecutive quoted dates is set so our ATM lands on their mid plus the shift. Quote every day of the next weeks plus the pillar dates on either side to fit each day; the level stays with your ATM marks (see "vs mid"). With <i>No negative weights</i> (default) it is a best fit that ignores rounding in the quotes; untick it for an exact fit. <b>Clear quotes</b> empties the quotes and keeps the dates, to type fresh quotes a few days later; <b>Clear dates</b> removes the dates and their quotes.</p>
         </div>
+        <div class="card chartcard">
+          <div class="cardhead"><b>Interpolated ATM, next 6 months</b><span class="muted">total variance interpolated in weighted time</span><span id="curve-legend" class="legend"></span></div>
+          <div id="curve" class="chart"></div>
+        </div>
         <div class="card" id="dailies-card">
           <div class="cardhead"><b>Market dailies (FMD)</b>
             <span class="muted" id="dl-note">Forward vol per daily expiry: market vs. your weights</span>
@@ -156,25 +175,6 @@
           <div id="dl-chart" class="chart" style="height:200px"></div>
           <div class="gridwrap" style="margin-top:8px"><table id="dl-table" class="grid small"></table></div>
           <ul id="dl-warn" class="warnings"></ul>
-        </div>
-        <div class="card chartcard">
-          <div class="cardhead"><b>Interpolated ATM, next 6 months</b><span class="muted">total variance interpolated in weighted time</span><span id="curve-legend" class="legend"></span></div>
-          <div id="curve" class="chart"></div>
-        </div>
-        <div class="card" id="wx-card">
-          <div class="cardhead"><b>Send weights</b><span class="muted">published version → Fenics (XML poster) and Front Arena (FA_FX, FA_WS event files)</span>
-            <div class="spacer"></div><span id="wx-state" class="muted"></span></div>
-          <div class="toolbar">
-            <input id="wx-user" placeholder="Fenics user" autocomplete="username" size="12">
-            <input id="wx-pass" type="password" placeholder="Password" autocomplete="current-password" size="12">
-            <button id="wx-send" class="primary">Send to Fenics &amp; Front Arena</button>
-            <button id="wx-show" class="ghost">Show what is sent</button>
-            <span id="wx-msg" class="muted"></span>
-          </div>
-          <div id="wx-detail" hidden>
-            <div class="gridwrap tall"><table id="wx-table" class="grid small"></table></div>
-            <p class="muted small">Events on a holiday of their own currency go to Fenics as a holiday weight (holiday factor + event / (weekday × other holiday factor)), as in the Excel workbook. The password is passed on to Fenics and never stored.</p>
-          </div>
         </div>
         <details class="card" id="defaults-card">
           <summary class="cardhead"><b>Event calendar</b><span class="muted">Bloomberg imports and the desk's list of relevant events with their default weights (shared by all pairs)</span></summary>
