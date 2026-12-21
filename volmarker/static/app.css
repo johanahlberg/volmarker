@@ -335,6 +335,9 @@ div.card.collapsed > :not(.cardhead) { display: none !important; }
 #events tr.ev-flag td { background: var(--flag); color: var(--flag-ink); font-weight: 700; }
 #events tr.ev-flag td:first-child { box-shadow: inset 3px 0 0 var(--flag-bar); }
 #events tr.ev-flag .ev-name.muted, #events tr.ev-flag td.muted { color: var(--flag-ink); }
+#td-table tr.ev-flag td { background: var(--flag); color: var(--flag-ink); font-weight: 700; }
+#td-table tr.ev-flag td:first-child { box-shadow: inset 3px 0 0 var(--flag-bar); }
+#td-table tr.ev-flag input { font-weight: 700; }
 /* test dates: a gap where the dates jump (a weekend, or to the dates further out) */
 #td-table tr.td-gap td { height: 8px; padding: 0; background: var(--surface); }   /* an empty row: a line above and below */
 #events td.daytot { font-family: var(--mono); color: var(--muted); vertical-align: middle; }

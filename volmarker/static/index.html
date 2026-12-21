@@ -137,6 +137,7 @@
               <span class="lbl" title="Change of the ATM and the O/N fwd (the event day's own vol) on each expiry since the EOD of an earlier day: that day's published version, valued on that day">Δ vs EOD</span>
               <select id="ev-cmp"><option value="">off</option><option value="prev">previous day</option><option value="week">a week ago</option><option value="date">a date</option></select>
               <input id="ev-cmp-date" type="date" title="The day whose EOD to compare with">
+              <label class="check" title="Show only the events you flagged in this pair (click an event's name to flag it)"><input id="ev-flagonly" type="checkbox"> Flagged only</label>
               <label class="check" title="Calendar events in this pair's currencies get the desk default weight (table at the bottom)"><input id="ev-usedef" type="checkbox"> Desk defaults</label>
               <button id="ev-reset" title="Back to the calendar events (Bloomberg imports and manual events) with the desk default weights: removes this pair's own and calibrated events in the draft">Reset</button>
               <button id="ev-add">+ Event</button></div>

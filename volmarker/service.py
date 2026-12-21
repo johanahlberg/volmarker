@@ -390,6 +390,7 @@ class Service:
             hits = [e for e in upcoming if rule_weight(e, [r]) is not None]
             r["matches"] = len(hits)
             r["next"] = f"{hits[0]['date']} {hits[0].get('time') or ''} {hits[0]['ccy']} {hits[0]['desc']}" if hits else None
+            r["upcoming"] = [f"{e['date']} {e.get('time') or ''} {e['ccy']} {e['desc']}".replace("  ", " ") for e in hits[:60]]
         d["imports"] = self.store.bloomberg_imports()
         return d
 

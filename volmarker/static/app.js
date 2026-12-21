@@ -1417,7 +1417,9 @@ function toggleEvFlag(key) {
 function renderEvents() {
   const flags = evFlags();
   const today = isoToday(), all = eventRows(), cmp = !!evCmp();
-  const rows = all.filter((r) => r.pending || (r.date >= today && (r.kind !== "deleted" || app.evShowDeleted)));
+  const flagOnly = app.prefs.ev_flag_only === true;
+  $("#ev-flagonly").checked = flagOnly;
+  const rows = all.filter((r) => r.pending || (r.date >= today && (r.kind !== "deleted" || app.evShowDeleted) && (!flagOnly || flags.has(evFlagKey(r)))));
   const past = all.filter((r) => r.date < today && r.kind !== "default" && r.kind !== "deleted").length;
   const nDel = all.filter((r) => r.kind === "deleted" && r.date >= today).length;
   const wd = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" }) : "";
@@ -1425,7 +1427,7 @@ function renderEvents() {
   // the day's total over both currencies, in one cell spanning the expiry's rows
   const day = {};
   for (const r of rows) if (!r.pending && r.kind !== "deleted") (day[r.date] ||= []).push(r);
-  $("#events").innerHTML = `<thead><tr><th class="tn" title="Option expiry the event weighs on">Expiry</th><th class="tn">Day</th><th class="tn" title="Release time (${esc(app.me.calendar_tz || "")})">Release</th><th class="tn">Ccy</th><th class="tn">Description</th><th title="Desk default">Default</th><th>Weight</th><th title="All events on this expiry, both currencies: what the day weighs on top of its weekday weight">Day total</th>` +
+  $("#events").innerHTML = `<thead><tr><th class="tn" title="Option expiry the event weighs on">Expiry</th><th class="tn">Day</th><th class="tn" title="Release time (${esc(app.me.calendar_tz || "")})">Release</th><th class="tn">Ccy</th><th class="tn" title="Hover a name for every event on that expiry. Click it to flag it in ${app.current} (shaded and bold until it has passed, also in Test dates); double-click the pair's own to rename">Description</th><th title="Desk default">Default</th><th>Weight</th><th title="All events on this expiry, both currencies: what the day weighs on top of its weekday weight">Day total</th>` +
     `<th title="Interpolated ATM vol to this expiry (draft)">ATM</th>${cmp ? `<th title="ATM now − at the EOD compared with (that day's version, valued on that day: it includes a roll of the term structure)">Δ</th>` : ""}` +
     `<th title="Overnight forward vol: the vol of this expiry day alone, from the expiry before it (draft)">O/N fwd</th>${cmp ? `<th title="O/N fwd now − at the EOD compared with: how the event's own vol moved">Δ</th>` : ""}<th></th></tr></thead><tbody>` +
     (rows.length ? rows.map((r, k) => {
@@ -1439,10 +1441,12 @@ function renderEvents() {
       const fk = evFlagKey(r), flagged = !r.pending && flags.has(fk);
       const editing = r.pending || (r.idx && app.evEditDesc === r.idx[0]);
       const name = r.desc || r.defDesc || "", nameShown = r.ccy && name.startsWith(r.ccy + " ") ? name.slice(4) : name;
-      const flagHint = flagged ? "Click to unflag" : `Click to flag it in ${app.current} (shaded and bold until it has passed)`;
-      const desc = r.kind === "default" || r.kind === "deleted" ? `<span class="ev-name muted" data-flag="${esc(fk)}" title="${esc((r.kind === "deleted" ? `Deleted for this pair: not in the curve, Fenics or Front Arena. ↺ brings it back with weight ${fmt(r.weight, 2)}` : breakdown || "Desk default") + "\n" + flagHint)}">${esc(shown)}</span>`
+      // hover: every event on this expiry (both currencies), with weight and release
+      const evTip = (r.kind === "deleted" ? `Deleted for this pair: not in the curve, Fenics or Front Arena. ↺ brings it back with weight ${fmt(r.weight, 2)}\n\n` : "") +
+        dayEvents(r.date) + (flagged ? "\n\n⚑ Flagged (click to unflag)" : "");
+      const desc = r.kind === "default" || r.kind === "deleted" ? `<span class="ev-name muted" data-flag="${esc(fk)}" title="${esc(evTip)}">${esc(shown)}</span>`
         : editing ? `<input class="ev" ${attrs} data-k="desc" value="${esc(r.desc)}" placeholder="${esc(r.defDesc || "")}">`
-        : `<span class="ev-name" data-flag="${esc(fk)}" data-edit="${i}" title="${esc(flagHint + ". Double-click to edit the name")}">${esc(nameShown) || '<span class="muted">–</span>'}</span>`;
+        : `<span class="ev-name" data-flag="${esc(fk)}" data-edit="${i}" title="${esc(evTip)}">${esc(nameShown) || '<span class="muted">–</span>'}</span>`;
       const delDef = `<button class="ghost ev-deldef" tabindex="-1" data-date="${r.date}" data-ccy="${r.ccy}" data-idx="${(r.idx || []).join(",")}" data-w="${r.weight}" data-desc="${esc(r.desc)}" title="Delete this desk default for ${app.current}, keeping its weight (Show deleted, ↺ brings it back)">✕</button>`;
       const act = r.kind === "pair" ? `<button class="ghost ev-del" tabindex="-1" data-idx="${r.idx.join(",")}"${r.pending ? "" : ' data-own="1"'} title="${r.pending ? "Remove" : "Delete, keeping its weight (Show deleted, ↺ brings it back)"}">✕</button>`
         : r.kind === "override" ? `<button class="ghost ev-del" tabindex="-1" data-idx="${r.idx.join(",")}" title="Back to the desk default (${fmt(r.def, 2)})">↺</button>${delDef}`
@@ -1458,8 +1462,21 @@ function renderEvents() {
         <td class="muted"${breakdown ? ` title="${esc(breakdown)}"` : ""}>${r.def == null ? "" : fmt(r.def, 2) + (breakdown ? " Σ" : "")}</td>
         ${weight}
         ${dayTotal(r, k)}<td>${act}</td></tr>`;
-    }).join("") : `<tr><td colspan="13" class="muted tn">No upcoming events</td></tr>`) + "</tbody>";
+    }).join("") : `<tr><td colspan="13" class="muted tn">${flagOnly ? "No flagged upcoming events" : "No upcoming events"}</td></tr>`) + "</tbody>";
   loadEventVols();
+  // all events weighing on an expiry, one line each: the desk defaults' parts, the pair's own, overrides
+  function dayEvents(date) {
+    const lines = [], tag = (c, d) => c && !(d || "").startsWith(c + " ") ? `${c} ${d}` : d;
+    let tot = 0;
+    for (const x of all.filter((x) => x.date === date && !x.pending && x.kind !== "deleted")) {
+      tot += Number(x.weight) || 0;
+      const ps = x.parts || [];
+      for (const p of ps) lines.push(`${tag(p.ccy || x.ccy, p.desc)}   ${fmt(p.weight, 2)}${p.release ? `   (${p.release.slice(0, 10) === date ? p.release.slice(11) : p.release})` : ""}`);
+      if (x.kind === "override") lines.push(`  ${x.ccy || "all"}: ${x.desc ? `"${x.desc}" ` : ""}set to ${fmt(x.weight, 2)} for ${app.current} (default ${fmt(x.def, 2)})`);
+      else if (x.kind === "pair") lines.push(`${tag(x.ccy, x.desc || "(no name)")}   ${fmt(x.weight, 2)}   (${app.current} only)`);
+    }
+    return lines.length ? `${date}:\n${lines.join("\n")}\nDay total ${fmt(tot, 2)}` : date;
+  }
   function dayTotal(r, k) {
     if (r.pending || r.kind === "deleted") return `<td class="daytot"></td><td></td><td></td>` + (cmp ? "<td></td><td></td>" : "");
     if (k > 0 && !rows[k - 1].pending && rows[k - 1].date === r.date) return "";
@@ -1580,6 +1597,7 @@ async function loadTestDates() {
 function renderTestDates(err) {
   const rows = (app.testRows || []).filter((r) => testDates().includes(r.date));
   const dirty = app.dirty, qs = testQuotes();
+  const flagDays = new Set([...evFlags()].map((k) => k.slice(0, 10)));   // expiries of the events flagged in this pair
   const act = document.activeElement, focus = act?.matches?.("#td-table input.tq") ? [act.dataset.date, act.dataset.k, act.selectionStart, act.value] : null;
   // forward vol between two consecutive quoted rows, comparable with Fwd when both rows are quoted
   const extFwd = rows.map((r, i) => {
@@ -1608,7 +1626,7 @@ function renderTestDates(err) {
       let d = r.atm != null && r.published != null ? r.atm - r.published : null;
       if (d != null && Math.abs(d) < 0.0005) d = 0;
       // a gap between date groups: an empty row of its own, so there is a line above and below it
-      return `${gap ? `<tr class="td-gap" aria-hidden="true"><td colspan="${dirty ? 15 : 13}"></td></tr>` : ""}<tr class="${r.good_day ? "" : "muted"}"${r.good_day ? "" : ' title="Weekend: no expiry"'}><td class="tn">${r.date}${r.pillar ? ` <span class="tag" title="Expiry of the ${r.pillar} mark: quote it to set the shift to the external quotes from your mark">${r.pillar}</span>` : ""}</td><td class="tn">${r.weekday}</td><td>${r.days}</td>
+      return `${gap ? `<tr class="td-gap" aria-hidden="true"><td colspan="${dirty ? 15 : 13}"></td></tr>` : ""}<tr class="${r.good_day ? "" : "muted"}${flagDays.has(r.date) ? " ev-flag" : ""}"${r.good_day ? (flagDays.has(r.date) ? ' title="A flagged event weighs on this expiry"' : "") : ' title="Weekend: no expiry"'}><td class="tn">${r.date}${r.pillar ? ` <span class="tag" title="Expiry of the ${r.pillar} mark: quote it to set the shift to the external quotes from your mark">${r.pillar}</span>` : ""}</td><td class="tn">${r.weekday}</td><td>${r.days}</td>
         <td>${fmt(r.weighted_days, 2)}</td><td>${fmt(r.day_weight, 2)}</td><td><b>${fmt(r.atm, 3)}</b></td>
         ${dirty ? `<td>${fmt(r.published, 3)}</td><td class="${d && Math.abs(d) >= 0.0005 ? "chg" : "muted"}">${d == null ? "" : (d > 0 ? "+" : "") + fmt(d, 3)}</td>` : ""}
         <td>${fmt(r.fwd, 3)}</td>${ext}<td class="tn small">${esc(r.events.join(", "))}</td>
@@ -1676,6 +1694,13 @@ async function loadDefaults() {
   app.dfRows = clone(app.defaults.rows);
   renderDefaults();
 }
+// hover on Upcoming / Next release: every upcoming release the event matches
+function upTip(r) {
+  const u = r.upcoming || [];
+  if (!u.length) return "";
+  const more = (r.matches || 0) - u.length;
+  return ` title="${esc(`Upcoming (${r.matches}):\n` + u.join("\n") + (more > 0 ? `\n… and ${more} more` : ""))}"`;
+}
 function renderDefaults() {
   const d = app.defaults || {}, q = ($("#df-filter").value || "").trim().toLowerCase();
   // this pair's currencies (and events for any currency) unless All currencies is ticked
@@ -1692,7 +1717,7 @@ function renderDefaults() {
       <td class="tn"><input class="df" data-i="${r.i}" data-k="event" value="${esc(r.event)}" placeholder="e.g. FOMC Rate Decision (Upper Bound)" size="34"></td>
       <td class="tn"><input class="df" data-i="${r.i}" data-k="ticker" value="${esc(r.ticker || "")}" placeholder="optional" size="14"></td>
       <td><input class="df num" data-i="${r.i}" data-k="weight" value="${fmt(r.weight, 2)}"${r.pending ? ' placeholder="weight"' : ""}></td>
-      <td${r.matches === 0 ? ' class="warn" title="Not in the calendar: check the name, or import the Bloomberg file"' : ""}>${r.matches ?? ""}</td><td class="tn muted small">${esc(r.next || "")}</td>
+      <td${r.matches === 0 ? ' class="warn" title="Not in the calendar: check the name, or import the Bloomberg file"' : upTip(r)}>${r.matches ?? ""}</td><td class="tn muted small"${upTip(r)}>${esc(r.next || "")}</td>
       <td><button class="ghost df-del" tabindex="-1" data-i="${r.i}" title="Remove">✕</button></td></tr>`).join("")
       : `<tr><td colspan="7" class="muted tn">${q ? "No match" : all ? "No relevant events yet" : `No relevant events for ${ccys.join(" or ")} yet`}</td></tr>`) + "</tbody>";
   $("#df-save").disabled = $("#df-revert").disabled = !app.dfDirty;
@@ -1843,6 +1868,7 @@ function wireWeights() {
     else app.draft.weights[e.target.dataset.k] = v;
     changed();
   });
+  $("#ev-flagonly").onchange = (e) => { app.prefs.ev_flag_only = e.target.checked; savePrefs(); renderEvents(); };
   $("#ev-usedef").onchange = (e) => { app.draft.weights.use_defaults = e.target.checked; changed(); renderEvents(); };
   $("#events").addEventListener("change", (e) => {
     const el = e.target; if (!el.matches(".ev")) return;
@@ -1872,7 +1898,12 @@ function wireWeights() {
   });
   $("#events").addEventListener("click", (e) => {
     const n = e.target.closest(".ev-name");
-    if (n) { n.closest("tr").classList.toggle("ev-flag", toggleEvFlag(n.dataset.flag)); return; }   // in place: a double click still lands
+    if (n) {          // in place: a double click still lands
+      n.closest("tr").classList.toggle("ev-flag", toggleEvFlag(n.dataset.flag));
+      if (app.prefs.ev_flag_only === true) setTimeout(renderEvents, 300);   // an unflagged row leaves the list
+      renderTestDates();
+      return;
+    }
     const b = e.target, evs = (app.draft.weights.events ||= []);
     if (!b.matches(".ev-del, .ev-deldef, .ev-undel")) return;
     if (b.matches(".ev-undel")) {          // back with the weight it had: the pair's own event, or a desk default (overridden if it was)
