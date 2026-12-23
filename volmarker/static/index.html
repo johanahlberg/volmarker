@@ -136,7 +136,7 @@
               <div class="spacer"></div>
               <span class="lbl" title="Change of the ATM and the O/N fwd (the event day's own vol) on each expiry since the EOD of an earlier day: that day's published version, valued on that day">Δ vs EOD</span>
               <select id="ev-cmp"><option value="">off</option><option value="prev">previous day</option><option value="week">a week ago</option><option value="date">a date</option></select>
-              <input id="ev-cmp-date" type="date" title="The day whose EOD to compare with">
+              <input id="ev-cmp-date" type="date" max="9999-12-31" title="The day whose EOD to compare with">
               <label class="check" title="Show only the events you flagged in this pair (click an event's name to flag it)"><input id="ev-flagonly" type="checkbox"> Flagged only</label>
               <label class="check" title="Calendar events in this pair's currencies get the desk default weight (table at the bottom)"><input id="ev-usedef" type="checkbox"> Desk defaults</label>
               <button id="ev-reset" title="Back to the calendar events (Bloomberg imports and manual events) with the desk default weights: removes this pair's own and calibrated events in the draft">Reset</button>
@@ -153,10 +153,10 @@
             <button id="td-clear-q" class="ghost" title="Empty the Ext bid/offer columns, keeping the dates, to type new quotes">Clear quotes</button>
             <button id="td-calib" disabled>Calibrate to quotes</button>
             <label class="check" title="Ticked: no event weight below zero; the calibration is then a best fit that changes weights as little as the quotes allow. Unticked: exact fit to every quote, negative weights included"><input id="td-floor" type="checkbox"> No negative weights</label>
-            <input id="td-date" type="date" title="Add an expiry date">
+            <input id="td-date" type="date" max="9999-12-31" title="Add an expiry date">
             <button id="td-add">Add</button>
-            <input id="td-from" type="date" title="First day of the range (every Monday to Friday is added)">
-            <span class="lbl">to</span><input id="td-to" type="date" title="Last day of the range">
+            <input id="td-from" type="date" max="9999-12-31" title="First day of the range (every Monday to Friday is added)">
+            <span class="lbl">to</span><input id="td-to" type="date" max="9999-12-31" title="Last day of the range">
             <button id="td-range" title="Add every Monday to Friday in the range (holidays show greyed out)">Add range</button>
           </div>
           <div class="gridwrap tall"><table id="td-table" class="grid small"></table></div>
@@ -167,15 +167,15 @@
           <div class="cardhead"><b>Interpolated ATM, next 6 months</b><span class="muted">total variance interpolated in weighted time</span><span id="curve-legend" class="legend"></span></div>
           <div id="curve" class="chart"></div>
         </div>
-        <div class="card" id="dailies-card">
-          <div class="cardhead"><b>Market dailies (FMD)</b>
-            <span class="muted" id="dl-note">Forward vol per daily expiry: market vs. your weights</span>
+        <div class="card" id="ce-card">
+          <div class="cardhead"><b>Currency events</b><span class="muted">Moving one moves it for every pair in that currency</span>
             <div class="spacer"></div>
-            <button id="dl-calib" title="Replace the event weights inside the dailies window with the ones implied by the market (into the draft)">Calibrate event weights to dailies</button>
-          </div>
-          <div id="dl-chart" class="chart" style="height:200px"></div>
-          <div class="gridwrap" style="margin-top:8px"><table id="dl-table" class="grid small"></table></div>
-          <ul id="dl-warn" class="warnings"></ul>
+            <select id="ce-ccy" title="Whose events"></select>
+            <label class="check" title="Show the events moved by the desk only"><input id="ce-movedonly" type="checkbox"> Moved only</label>
+            <button id="ce-save" class="primary" disabled>Save moves</button>
+            <button id="ce-revert" class="ghost" disabled>Revert</button></div>
+          <div class="gridwrap tall"><table id="ce-table" class="grid small"></table></div>
+          <p id="ce-note" class="muted small"></p>
         </div>
         <details class="card" id="defaults-card">
           <summary class="cardhead"><b>Event calendar</b><span class="muted">Bloomberg imports and the desk's list of relevant events with their default weights (shared by all pairs)</span></summary>
@@ -211,6 +211,16 @@
             Several events on one expiry add up; the biggest names the day. A weight typed on a pair, or calibrated to the dailies, replaces the default for that date; 0 switches it off.
             One-off events (elections) can be typed on the pair. Saving applies to every pair straight away.</p>
         </details>
+        <div class="card" id="dailies-card">
+          <div class="cardhead"><b>Market dailies (FMD)</b>
+            <span class="muted" id="dl-note">Forward vol per daily expiry: market vs. your weights</span>
+            <div class="spacer"></div>
+            <button id="dl-calib" title="Replace the event weights inside the dailies window with the ones implied by the market (into the draft)">Calibrate event weights to dailies</button>
+          </div>
+          <div id="dl-chart" class="chart" style="height:200px"></div>
+          <div class="gridwrap" style="margin-top:8px"><table id="dl-table" class="grid small"></table></div>
+          <ul id="dl-warn" class="warnings"></ul>
+        </div>
       </div>
 
       <div data-panel="setup" hidden>
@@ -270,7 +280,7 @@
             <option value="week">one week ago</option>
             <option value="date">a date</option>
           </select>
-          <input id="ch-date" type="date">
+          <input id="ch-date" type="date" max="9999-12-31">
           <span id="ch-info" class="muted"></span>
         </div>
         <table id="changes" class="grid small changes"></table>

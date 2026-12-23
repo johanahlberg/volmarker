@@ -123,6 +123,9 @@ def make_handler(svc: Service):
                 return self._json(svc.weights_status(m.group(1)))
             if p == "/api/event-defaults":
                 return self._json(svc.event_defaults())
+            if p == "/api/event-moves":
+                q = parse_qs(url.query)
+                return self._json(svc.currency_events(q.get("ccy", [""])[0], q.get("pair", [None])[0]))
             return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self):
@@ -146,6 +149,12 @@ def make_handler(svc: Service):
                     return self._json(svc.bbg.stop(f"stopped by {svc.user}"))
                 if p == "/api/event-defaults":
                     return self._json(svc.save_event_defaults(body.get("rows") or [], body.get("expected_version")))
+                if p == "/api/event-moves":
+                    return self._json(svc.save_event_moves(body.get("changes") or []))
+                m = re.fullmatch(r"/api/pairs/([A-Z]{6})/rebase-events", p)
+                if m:
+                    return self._json({"events": svc.rebase_event_moves(m.group(1), body.get("events") or [],
+                                                                        int(body.get("since") or 0))})
                 if p in ("/api/calendar/preview", "/api/calendar/import"):
                     data = base64.b64decode(body["data"])
                     if p.endswith("preview"):

@@ -43,7 +43,7 @@ import math
 from datetime import date, datetime, time, timedelta
 
 from .conventions import TENORS, split_pair
-from .tz import to_local
+from .tz import localize, to_local
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DEFAULT_WEIGHTS = {"weekdays": [1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0],
@@ -249,6 +249,116 @@ def expiry_for(ev: dict, ccys: tuple[str, str], holidays: dict[str, set], cut: d
     return d
 
 
+# ---- events moved for a whole currency (calendar/event_moves.json) ----------
+#
+# The desk moves a calendar event, e.g. an election brought forward from 17 to 11
+# April, or a release whose time changed: every pair in that currency then has it
+# on the new date. A move names the event by currency, name and the date the
+# calendar has it on; a new time is in calendar_tz (empty: the release keeps its
+# time). When the calendar itself moves it later (a new Bloomberg import), the
+# move no longer finds the event and simply does nothing.
+
+def move_key(ccy: str, desc: str, day: str) -> tuple[str, str, str]:
+    return (ccy or "").upper(), " ".join((desc or "").split()).lower(), day or ""
+
+
+def apply_event_moves(events: list[dict], moves: list[dict], tz: str) -> list[dict]:
+    """The calendar events with the desk's moves applied (new date and maybe a new
+    release time, "moved_from" saying where the calendar has it)."""
+    by_key = {move_key(m["ccy"], m["desc"], m["date"]): m for m in moves or []}
+    if not by_key:
+        return events
+    out = []
+    for ev in events:
+        m = by_key.get(move_key(ev["ccy"], ev["desc"], ev["date"]))
+        if not m:
+            out.append(ev)
+            continue
+        new = dict(ev, date=m.get("new_date") or ev["date"])
+        t = (m.get("new_time") or "").strip() or ev.get("time")
+        new.pop("ts", None)
+        new.pop("time", None)
+        if t:
+            h, mi = (int(x) for x in t.split(":"))
+            local = localize(datetime.combine(date.fromisoformat(new["date"]), time(h, mi)), tz)
+            new["time"] = f"{h:02d}:{mi:02d}"
+            new["ts"] = to_local(local, tz).isoformat(timespec="minutes")
+        new["moved_from"] = {"date": ev["date"], "time": ev.get("time") or "",
+                             "user": m.get("user"), "ts": m.get("ts")}
+        out.append(new)
+    return out
+
+
+def plan_override_moves(before: list[dict], after: list[dict], moved: set[str]) -> list[dict]:
+    """What a pair's own weights on an expiry should do when desk-moved events leave it.
+
+    before / after: the pair's default_events without and with the move; moved:
+    the parts' names ("EUR French election"). An expiry whose events of that
+    currency all moved: its overrides follow them ({"from", "ccy", "to", "rest"}:
+    rest = the defaults already on the new expiry, [desc, weight] or None). One
+    that keeps other events of the currency: {"from", "ccy", "check": names}, as
+    its override can't be split."""
+    where = {}
+    for r in after:
+        for p in r.get("parts") or []:
+            where[(p["desc"], r["ccy"])] = r
+    plans = []
+    for r in before:
+        names = [p["desc"] for p in r.get("parts") or []]
+        gone = [n for n in names if n in moved and (where.get((n, r["ccy"])) or {}).get("date") != r["date"]]
+        if not gone:
+            continue
+        if len(gone) < len(names) or len({where[(n, r["ccy"])]["date"] for n in gone if (n, r["ccy"]) in where}) > 1:
+            plans.append({"from": r["date"], "ccy": r["ccy"], "check": gone})
+            continue
+        dest = where.get((gone[0], r["ccy"]))
+        if dest is None:                      # moved before today: nothing to follow
+            continue
+        rest = [p for p in dest["parts"] if p["desc"] not in gone]
+        plans.append({"from": r["date"], "ccy": r["ccy"], "to": dest["date"], "names": gone,
+                      "rest": [", ".join(p["desc"] for p in rest), round(sum(p["weight"] for p in rest), 6)] if rest else None})
+    return plans
+
+
+def apply_override_moves(events: list[dict], plans: list[dict]) -> tuple[list[dict], list[str]]:
+    """A pair's own events after the plans of plan_override_moves; and notes, in words."""
+    evs = [dict(e) for e in events or []]
+    notes = []
+    for pl in plans:
+        at = lambda e, d: e.get("date") == d and (e.get("ccy") or None) == pl["ccy"]
+        here = [e for e in evs if at(e, pl["from"])]
+        if not here:
+            continue
+        if pl.get("check"):
+            notes.append(f"{pl['from']} {pl['ccy']}: its own weight also covers {', '.join(pl['check'])}, "
+                         f"which moved; check it")
+            continue
+        live = [e for e in here if not e.get("deleted")]
+        dels = [e for e in here if e.get("deleted") and e.get("of") != "own"]
+        there = [e for e in evs if at(e, pl["to"])]
+        own_there = any(not e.get("deleted") for e in there)
+        rest = pl.get("rest")
+        if live:
+            for e in live:
+                e["date"] = pl["to"]
+            if not own_there and rest and rest[1]:
+                # an own weight replaces the currency's defaults on its expiry: keep the ones already there
+                evs.append({"date": pl["to"], "ccy": pl["ccy"], "desc": rest[0], "weight": rest[1]})
+            notes.append(f"{pl['ccy']} own weight moved {pl['from']} → {pl['to']}")
+        for e in dels:                        # the moved event was deleted for the pair: still deleted
+            if live or own_there:
+                evs.remove(e)                 # an own weight there replaces the defaults anyway
+            elif rest and rest[1]:
+                evs.remove(e)
+                evs.append({"date": pl["to"], "ccy": pl["ccy"], "desc": rest[0], "weight": rest[1]})
+                notes.append(f"{pl['ccy']} deleted event moved {pl['from']} → {pl['to']}: the other events there "
+                             f"kept at their default weight")
+            else:
+                e["date"] = pl["to"]
+                notes.append(f"{pl['ccy']} deleted event moved {pl['from']} → {pl['to']}")
+    return evs, notes
+
+
 def rule_weight(ev: dict, rules: list[dict]) -> float | None:
     """Weight of a calendar event on the desk's list of relevant events, or None.
     A rule matches on its ticker, or on the event's desk name (case-insensitive).
@@ -296,7 +406,8 @@ def default_events(pair: str, cal_events: list[dict], defaults: list[dict],
             release = f"{ev['date']} {ev['time']}"
         # an event listed twice in the calendar counts once
         by_key.setdefault((d, ev["ccy"]), {})[f"{ev['ccy']} {ev['desc']}"] = {"weight": w, "ccy": ev["ccy"], "release": release, "why": " → ".join(why),
-                                                                    **({"moved": True} if moved else {})}
+                                                                    **({"moved": True} if moved else {}),
+                                                                    **({"desk_moved": ev["moved_from"]} if ev.get("moved_from") else {})}
     out = []
     for (d, ccy), evs in sorted(by_key.items(), key=lambda kv: (kv[0][0], ccys.index(kv[0][1]))):
         parts = sorted(evs.items(), key=lambda kv: -kv[1]["weight"])

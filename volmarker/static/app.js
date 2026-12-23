@@ -460,7 +460,7 @@ function renderExtras() {
   el.innerHTML =
     `<div class="su-row"><span class="lbl" title="Extra tenors of this pair, e.g. 3W over an event between 2W and 1M. Marked and exported like the others until removed with ×, or on an end date if one is set">Extra tenors</span>` +
     xt.map(([t, until]) => `<span class="chip" title="${esc(expiryTitle(t))}">${t} <span class="muted">ends</span>` +
-      `<input type="date" data-xt-until="${t}" value="${until || ""}" title="Optional: removed on this date by the leader app (empty: kept until removed with ×)">` +
+      `<input type="date" max="9999-12-31" data-xt-until="${t}" value="${until || ""}" title="Optional: removed on this date by the leader app (empty: kept until removed with ×)">` +
       `<button class="ghost x" data-xt-del="${t}" title="Remove ${t}">×</button></span>`).join("") +
     `<input id="xt-new" class="tenor-in" placeholder="3W" title="A week, month or year tenor, e.g. 3W, 4M, 18M" ${dis}>` +
     `<button id="xt-add" class="ghost" ${dis}>+ Tenor</button></div>` +
@@ -1334,7 +1334,7 @@ function renderWeights(reload) {
   $("#ev-usedef").checked = useDefaults();
   renderEvents();
   renderTestDates();
-  if (reload) { loadDefEvents(); loadDefaults(); }
+  if (reload) { loadDefEvents(); loadDefaults(); loadCcyEvents(); }
   loadWeightsExport();
   weightsCalc(0);
 }
@@ -1389,7 +1389,8 @@ function eventRows() {
     const d = ds.length ? { weight: ds.reduce((s, x) => s + x.weight, 0), desc: ds.map((x) => x.desc).join(", "), parts: ds.flatMap((x) => x.parts || []), ccy: ds[0].ccy } : null;
     rows.push({ date: g.date, desc: g.es.map((e) => e.desc).filter(Boolean).join(", "), def: d ? d.weight : null, defDesc: d?.desc, parts: d?.parts,
       weight: g.es.some((e) => e.weight != null && e.weight !== "") ? g.es.reduce((s, e) => s + (Number(e.weight) || 0), 0) : null,
-      kind: d ? "override" : "pair", idx: g.es.map((e) => e.i), ccy: g.ccy || d?.ccy || "", pending: g.pending });
+      kind: d ? "override" : "pair", idx: g.es.map((e) => e.i), ccy: g.pending ? g.ccy : g.ccy || d?.ccy || "", ownCcy: g.ccy,
+      pending: g.pending });
   }
   // new rows first, then by expiry; on a day the live rows before the deleted ones (they share the day total)
   return rows.sort((a, b) => !!b.pending - !!a.pending || a.date.localeCompare(b.date) ||
@@ -1433,8 +1434,10 @@ function renderEvents() {
     (rows.length ? rows.map((r, k) => {
       const i = r.idx ? r.idx[0] : "", extra = r.idx ? r.idx.slice(1).join(",") : "";
       const attrs = r.kind === "default" || r.kind === "deleted" ? `data-date="${r.date}" data-ccy="${r.ccy}" data-desc="${esc(r.desc)}"` : `data-i="${i}" data-extra="${extra}"`;
+      // the pair's own rows (new ones, its own events, overrides of a desk default) stay editable until they have passed
+      const editable = !!r.idx;
       // plain text in the same yyyy-mm-dd as the other rows (a date picker would show the PC's regional format)
-      const date = r.kind === "pair" ? `<input class="ev evdate" ${attrs} data-k="date" value="${r.date}" placeholder="yyyy-mm-dd" maxlength="10" size="10" title="Expiry date, yyyy-mm-dd">` : r.date;
+      const date = editable ? `<input class="ev evdate" ${attrs} data-k="date" data-mask="date" value="${r.date}" placeholder="yyyy-mm-dd" maxlength="10" size="10" title="Expiry date, yyyy-mm-dd">` : r.date;
       const breakdown = (r.parts || []).length > 1 ? r.parts.map((x) => `${x.desc}  ${fmt(x.weight, 2)}`).join("\n") + `\n= ${fmt(r.def, 2)}` : "";
       const shown = r.ccy && (r.desc || "").startsWith(r.ccy + " ") ? r.desc.slice(4) : r.desc;
       // the name: click flags it; an editable one (the pair's own or an override) is typed in after a double click
@@ -1454,8 +1457,9 @@ function renderEvents() {
         : delDef;
       const rel = (r.parts || [])[0]?.release || "";
       const relTxt = rel.slice(0, 10) === r.date ? rel.slice(11) : rel ? `${wd(rel.slice(0, 10))} ${rel.slice(8, 10)}. ${rel.slice(11)}` : "";
-      const relTitle = (r.parts || []).map((x) => `${x.desc}: released ${x.release}${x.why ? `\n  ${x.why}` : ""}`).join("\n");
-      const ccy = r.kind === "pair" ? `<select class="ev" ${attrs} data-k="ccy">${r.ccy ? "" : `<option value="" selected>–</option>`}${ccys.map((c) => `<option${c === r.ccy ? " selected" : ""}>${c}</option>`).join("")}</select>` : esc(r.ccy || "");
+      const relTitle = (r.parts || []).map((x) => `${x.desc}: released ${x.release}${x.why ? `\n  ${x.why}` : ""}` +
+        (x.desk_moved ? `\n  moved by ${x.desk_moved.user || "the desk"} from ${x.desk_moved.date}${x.desk_moved.time ? " " + x.desk_moved.time : ""} (Currency events)` : "")).join("\n");
+      const ccy = editable ? `<select class="ev" ${attrs} data-k="ccy">${r.ownCcy ? "" : `<option value="" selected>–</option>`}${ccys.map((c) => `<option${c === r.ownCcy ? " selected" : ""}>${c}</option>`).join("")}</select>` : esc(r.ccy || "");
       const weight = r.kind === "deleted" ? `<td class="muted">${fmt(r.weight, 2)}</td>`
         : `<td><input class="ev num${r.kind === "override" ? " ovr" : ""}" ${attrs} data-k="weight" value="${fmt(r.weight, 2)}"${r.pending ? ' placeholder="weight"' : ""} title="${r.kind === "default" ? "Desk default; type to override for this pair" : r.kind === "override" ? "Overrides the desk default for this pair" : "This pair's own event"}"></td>`;
       return `<tr class="ev-${r.kind}${r.pending ? " newrow" : ""}${flagged ? " ev-flag" : ""}"${r.pending ? ' title="New: type the date, currency, description and weight. Sorted into place once all are filled in and you leave the row"' : ""}><td class="tn">${date}</td><td class="tn">${wd(r.date)}</td><td class="tn small${rel && rel.slice(0, 10) !== r.date ? " moved" : ""}" title="${esc(relTitle)}">${esc(relTxt)}</td><td class="tn">${ccy}</td><td class="tn">${desc}</td>
@@ -1775,6 +1779,107 @@ async function saveImport() {
   }
 }
 
+// ---------------------------------------------------------------- currency events (moved for every pair)
+// Every upcoming relevant event of one of the pair's currencies, one line per release. A new date or time is
+// staged here and saved for the whole desk: every pair in that currency then has the event on its new expiry.
+const ceKey = (r) => `${r.ccy}|${r.desc}|${r.orig_date}`;
+app.ceEdits = new Map();          // ceKey -> {row, date, time, undo}
+function ceCcy() {
+  const ccys = [app.current.slice(0, 3), app.current.slice(3)];
+  if (!ccys.includes(app.ceCcy)) app.ceCcy = ccys[0];
+  return app.ceCcy;
+}
+async function loadCcyEvents() {
+  if (!app.current) return;
+  const pair = app.current, ccy = ceCcy();
+  try {
+    const d = await api(`/api/event-moves?ccy=${ccy}&pair=${pair}`);
+    if (pair === app.current && ccy === ceCcy()) app.ce = d;
+  } catch { app.ce = null; }
+  renderCcyEvents();
+}
+function renderCcyEvents() {
+  const ccy = app.current ? ceCcy() : "", d = app.ce && app.ce.ccy === ccy ? app.ce : { rows: [], stale: [] };
+  $("#ce-ccy").innerHTML = app.current ? [app.current.slice(0, 3), app.current.slice(3)]
+    .map((c) => `<option${c === ccy ? " selected" : ""}>${c}</option>`).join("") : "";
+  const movedOnly = app.prefs.ce_moved_only === true;
+  $("#ce-movedonly").checked = movedOnly;
+  const wd = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || "") ? new Date(x + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" }) : "";
+  const rows = d.rows.filter((r) => !movedOnly || r.moved || app.ceEdits.has(ceKey(r)));
+  const head = `<thead><tr><th class="tn" title="Release date (calendar_tz); type a new one to move the event for every ${ccy} pair">Date</th><th class="tn">Day</th>` +
+    `<th class="tn" title="Release time (${esc(d.tz || app.me.calendar_tz || "")}, 24-hour); empty: no time, weighs on its own date">Time</th><th class="tn">Event</th>` +
+    `<th title="Desk default weight">Weight</th><th class="tn" title="The option expiry it weighs on in ${app.current} (its expiry cut)">Expiry ${app.current}</th>` +
+    `<th class="tn" title="Where the calendar has it, when the desk moved it">Moved from</th><th></th></tr></thead><tbody>`;
+  const body = rows.map((r) => {
+    const k = ceKey(r), e = app.ceEdits.get(k), date = e?.undo ? r.orig_date : e?.date ?? r.date, time = e?.undo ? r.orig_time : e?.time ?? r.time;
+    const chg = (f, v) => e && v !== r[f] ? " ovr" : "";
+    const from = r.moved ? `${r.moved.date}${r.moved.time ? " " + r.moved.time : ""}` : "";
+    const fromTitle = r.moved ? `Moved by ${r.moved.user || "?"}${r.moved.ts ? " at " + localTime(r.moved.ts) : ""}; the calendar has it on ${from}` : "";
+    const act = e ? `<button class="ghost ce-drop" tabindex="-1" data-k="${esc(k)}" title="Forget this unsaved change">✕</button>`
+      : r.moved ? `<button class="ghost ce-undo" tabindex="-1" data-k="${esc(k)}" title="Back to where the calendar has it (${esc(from)}), for every ${ccy} pair (on Save)">↺</button>` : "";
+    const src = r.source === "manual" ? "manual event (calendar/events.csv)" : r.ticker ? `Bloomberg ${r.ticker}` : "Bloomberg";
+    return `<tr class="${r.moved ? "ce-moved" : ""}${e ? " ce-dirty" : ""}"><td class="tn"><input class="ce${chg("date", date)}" data-k="${esc(k)}" data-f="date" data-mask="date" value="${esc(date)}" maxlength="10" size="10" placeholder="yyyy-mm-dd"></td>` +
+      `<td class="tn">${wd(date)}</td><td class="tn"><input class="ce${chg("time", time)}" data-k="${esc(k)}" data-f="time" data-mask="time" value="${esc(time)}" maxlength="5" size="5" placeholder="hh:mm"></td>` +
+      `<td class="tn" title="${esc(src)}">${esc(r.desc)}</td><td>${fmt(r.weight, 2)}</td>` +
+      `<td class="tn${r.expiry !== r.date ? " moved" : ""}">${e ? '<span class="muted">on Save</span>' : `${esc(r.expiry)} ${wd(r.expiry)}`}</td>` +
+      `<td class="tn small" title="${esc(fromTitle)}">${esc(from)}${r.moved ? ` <span class="muted">${esc(r.moved.user || "")}</span>` : ""}</td><td>${act}</td></tr>`;
+  });
+  // moves whose event the calendar no longer has on that date (e.g. a new Bloomberg import already moved it)
+  const stale = (d.stale || []).map((m) => {
+    const k = `${m.ccy}|${m.desc}|${m.date}`, gone = app.ceEdits.get(k)?.undo;
+    return `<tr class="muted${gone ? " ce-dirty" : ""}"><td class="tn">${esc(m.new_date)}</td><td class="tn">${wd(m.new_date)}</td><td class="tn">${esc(m.new_time || "")}</td>` +
+      `<td class="tn" colspan="3" title="The calendar no longer has ${esc(m.desc)} on ${esc(m.date)}, so this move does nothing (the calendar may have it on its new date already)">${esc(m.desc)}: not in the calendar on ${esc(m.date)} any more</td>` +
+      `<td class="tn small">${esc(m.date)}</td><td>${gone ? "" : `<button class="ghost ce-forget" tabindex="-1" data-k="${esc(k)}" title="Remove this move (on Save)">✕</button>`}</td></tr>`;
+  });
+  $("#ce-table").innerHTML = head + ([...body, ...stale].join("") ||
+    `<tr><td colspan="8" class="muted tn">${movedOnly ? `No ${ccy} events moved` : `No upcoming relevant ${ccy} events`}</td></tr>`) + "</tbody>";
+  const n = app.ceEdits.size;
+  $("#ce-save").disabled = $("#ce-revert").disabled = !n;
+  $("#ce-save").textContent = n ? `Save ${n} move${n > 1 ? "s" : ""}` : "Save moves";
+  const nm = d.rows.filter((r) => r.moved).length;
+  $("#ce-note").textContent = (n ? `Unsaved: ${[...app.ceEdits.values()].map((x) => x.row.desc).join(", ")}. ` : "") +
+    (nm ? `${nm} ${ccy} event(s) moved by the desk. ` : "") +
+    `Shared by the desk: saving moves the event in every ${ccy} pair, and a pair's own weight on the expiry it leaves goes with it. Times in ${d.tz || app.me.calendar_tz || ""}.`;
+}
+function onCcyEventChange(el) {
+  const k = el.dataset.k, r = (app.ce?.rows || []).find((x) => ceKey(x) === k); if (!r) return;
+  let v = el.value.trim();
+  if (el.dataset.f === "date") {
+    const dt = new Date(v + "T12:00:00");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(dt) || dt.toISOString().slice(0, 10) !== v) {
+      el.classList.add("bad"); el.title = "Not a date: yyyy-mm-dd, e.g. 2027-04-11"; return;
+    }
+  } else {
+    if (/^\d{1,2}$/.test(v)) v = `${v.padStart(2, "0")}:00`;
+    if (v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) { el.classList.add("bad"); el.title = "Not a time: hh:mm, 24-hour, e.g. 20:00"; return; }
+  }
+  const e = app.ceEdits.get(k) || { row: r };
+  delete e.undo;
+  e[el.dataset.f] = v;
+  if ((e.date ?? r.date) === r.date && (e.time ?? r.time) === r.time) app.ceEdits.delete(k); else app.ceEdits.set(k, e);
+  rerenderKeepFocus($("#ce-table"), renderCcyEvents);
+}
+async function saveCcyEvents() {
+  const edits = [...app.ceEdits.values()];
+  if (!edits.length) return;
+  const changes = edits.map((e) => {
+    const r = e.row;
+    if (e.undo) return { ccy: r.ccy, desc: r.desc, date: r.orig_date ?? r.date, new_date: "" };
+    return { ccy: r.ccy, desc: r.desc, date: r.orig_date, time: r.orig_time, new_date: e.date ?? r.date, new_time: e.time ?? r.time };
+  });
+  const what = edits.map((e) => e.undo ? `${e.row.ccy} ${e.row.desc}: back to ${e.row.orig_date ?? e.row.date}`
+    : `${e.row.ccy} ${e.row.desc}: ${e.row.date} ${e.row.time || ""} → ${e.date ?? e.row.date} ${e.time ?? e.row.time ?? ""}`.replace(/ +/g, " ")).join("\n");
+  if (!window.confirm(`Move for every pair in ${[...new Set(edits.map((e) => e.row.ccy))].join(", ")}?\n\n${what}`)) return;
+  try {
+    const res = await api("/api/event-moves", { changes });
+    app.ceEdits.clear();
+    const lines = Object.entries(res.pairs || {}).map(([p, ns]) => `<b>${esc(p)}</b>: ${ns.map(esc).join("; ")}`);
+    showBanner(`Saved: every pair has the new date.${lines.length ? "<br>" + lines.join("<br>") : ""}`, [["OK", () => hideBanner()]]);
+  } catch (e) { showBanner(`Not saved: ${esc(e.message)}`, [], "error"); }
+  await loadCcyEvents();
+  await loadDefEvents(); weightsCalc(0);
+}
+
 // ---------------------------------------------------------------- send weights (Fenics XML poster, Front Arena files)
 async function loadWeightsExport() {
   const pair = app.current;
@@ -1891,6 +1996,8 @@ function wireWeights() {
       evs.push({ date: el.dataset.date, desc: k === "desc" ? val : el.dataset.desc, weight: k === "weight" ? val : def?.weight ?? 0, ccy: el.dataset.ccy });
     } else {
       evs[+el.dataset.i][k] = val;
+      if ((k === "date" || k === "ccy") && el.dataset.extra)     // several events on one row: they move together
+        el.dataset.extra.split(",").forEach((j) => { evs[+j][k] = val; });
       if (k === "weight" && el.dataset.extra)     // several events on one date: keep one carrying the total
         el.dataset.extra.split(",").map(Number).sort((a, b) => b - a).forEach((j) => evs.splice(j, 1));
     }
@@ -1991,6 +2098,28 @@ function wireWeights() {
     e.preventDefault();
     to.focus(); to.select?.();          // leaving the field accepts it (change), the table keeps the focus here
   });
+  // currency events
+  $("#ce-ccy").onchange = (e) => { app.ceCcy = e.target.value; loadCcyEvents(); };
+  $("#ce-movedonly").onchange = (e) => { app.prefs.ce_moved_only = e.target.checked; savePrefs(); renderCcyEvents(); };
+  $("#ce-table").addEventListener("change", (e) => { if (e.target.matches("input.ce")) onCcyEventChange(e.target); });
+  $("#ce-table").addEventListener("keydown", (e) => {        // Enter accepts and goes to the same field below
+    if (e.key !== "Enter" || !e.target.matches("input.ce")) return;
+    e.preventDefault();
+    const f = e.target.dataset.f, next = e.target.closest("tr").nextElementSibling?.querySelector(`input.ce[data-f="${f}"]`);
+    if (next) { next.focus(); next.select(); } else { e.target.blur(); e.target.focus(); e.target.select(); }
+  });
+  $("#ce-table").addEventListener("click", (e) => {
+    const b = e.target, k = b.dataset?.k; if (!k) return;
+    if (b.matches(".ce-drop")) app.ceEdits.delete(k);
+    else if (b.matches(".ce-undo")) app.ceEdits.set(k, { row: app.ce.rows.find((x) => ceKey(x) === k), undo: true });
+    else if (b.matches(".ce-forget")) {
+      const m = app.ce.stale.find((x) => `${x.ccy}|${x.desc}|${x.date}` === k);
+      app.ceEdits.set(k, { row: { ccy: m.ccy, desc: m.desc, orig_date: m.date }, undo: true });
+    } else return;
+    renderCcyEvents();
+  });
+  $("#ce-save").onclick = saveCcyEvents;
+  $("#ce-revert").onclick = () => { app.ceEdits.clear(); renderCcyEvents(); };
   // test dates
   $("#td-add").onclick = () => { const v = $("#td-date").value; if (v && v > isoToday()) setTestDates([...testDates(), v]); };
   $("#td-date").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#td-add").click(); });
@@ -2412,7 +2541,7 @@ function connect() {
     }
     if (ev.type === "event_defaults") {
       if (ev.user !== app.me.user || !app.dfDirty) loadDefaults();
-      if (app.current && app.tab === "weights") { await loadDefEvents(); weightsCalc(0); }
+      if (app.current && app.tab === "weights") { await loadDefEvents(); loadCcyEvents(); weightsCalc(0); }
       return;
     }
     if (ev.type === "market") {
@@ -2426,7 +2555,7 @@ function connect() {
     clearTimeout(t); t = setTimeout(() => loadPairs(flash), 150);
     if (!app.current) return;
     if (app.publishing && ev.pair === app.current && ev.user === app.me.user && ev.source === "manual") return;   // our own publish
-    const auto = (ev.source === "market" && app.published.follow_market) || ev.source === "propagation" ||
+    const auto = (ev.source === "market" && app.published.follow_market) || ev.source === "propagation" || ev.source === "event-move" ||
       (ev.source === "excel" && app.published.excel);
     if (ev.pair === app.current && ev.version > app.baseVersion && auto) {
       await quietUpdate(ev.source);   // no banner; keeps focus and the trader's edits (server rebases on publish)
@@ -2460,6 +2589,16 @@ async function quietUpdate(source) {
     app.preview = { state: v.record, resolved: v.resolved, warnings: v.record.warnings || [] };
     if (gridShape() !== shape) buildGrid();       // an extra tenor or delta added or removed (e.g. its end date)
     renderAll();
+    if (source === "event-move" && app.tab === "weights") renderWeights(true);
+  } else if (source === "event-move") {   // the desk moved events: the draft's own weights on them go along
+    try {
+      const r = await api(`/api/pairs/${app.current}/rebase-events`, { events: app.draft.weights?.events || [], since: app.baseVersion });
+      if (app.draft.weights) app.draft.weights.events = r.events;
+      app.view = v; app.baseVersion = v.record.version; app.published = pick(v.record);
+    } catch { /* not rebased here: the publish rebases them on the server (it knows the base version) */ }
+    showBanner(`${esc(v.record.comment || "The desk moved events")}. Your edits are kept.`, [["OK", () => hideBanner()]]);
+    if (app.tab === "weights") { await loadDefEvents(); loadCcyEvents(); }
+    changed();
   } else if (source === "market" || source === "excel") {   // take the feed's / Excel's fields, keep the trader's other edits
     const pub = pick(v.record);
     for (const t of app.tenors) {
@@ -2959,4 +3098,17 @@ function wireCollapsibleCards() {
   }
 }
 wireCollapsibleCards();
+
+// Typed dates (yyyy-mm-dd) and times (hh:mm) in text fields with data-mask: the separator comes by itself
+// once the year (4 digits), month or hour is complete, and one typed where it already is is skipped,
+// as a date picker does between month and day. Only while typing at the end; deleting is left alone.
+document.addEventListener("input", (e) => {
+  const el = e.target, m = el.dataset?.mask;
+  if (!m || (e.inputType || "").startsWith("delete") || el.selectionEnd !== el.value.length) return;
+  const rules = m === "date"
+    ? [[/^(\d{4})$/, "$1-"], [/^(\d{4})-?-$/, "$1-"], [/^(\d{4})(\d)$/, "$1-$2"], [/^(\d{4}-\d{2})$/, "$1-"],
+      [/^(\d{4}-\d{2})--$/, "$1-"], [/^(\d{4}-\d{2})(\d)$/, "$1-$2"]]
+    : [[/^(\d{2})$/, "$1:"], [/^(\d{2})::$/, "$1:"], [/^(\d{2})(\d)$/, "$1:$2"]];
+  for (const [re, to] of rules) if (re.test(el.value)) { el.value = el.value.replace(re, to); break; }
+});
 init();

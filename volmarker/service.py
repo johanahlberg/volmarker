@@ -21,9 +21,10 @@ from .analysis import Exporter
 from .tz import to_local
 from .conventions import TENORS, norm_extra_tenor, normalise_pair
 from . import bbg, weights_export
-from .calendar import (DEFAULT_CUT, calibrate_to_quotes, cumulative_weights, daily_dates, default_events, expiry_for,
-                       event_complete, implied_daily_weights, interpolate_atm, is_expiry_day, normalise_weights,
-                       rule_weight, split_by_ccy, tenor_dates, with_defaults)
+from .calendar import (DEFAULT_CUT, apply_override_moves, calibrate_to_quotes, cumulative_weights, daily_dates,
+                       default_events, expiry_for, event_complete, implied_daily_weights, interpolate_atm,
+                       is_expiry_day, move_key, normalise_weights, plan_override_moves, rule_weight, split_by_ccy,
+                       tenor_dates, with_defaults)
 from .conventions import split_pair
 from .derived import CORR_CONV
 from .liveness import Liveness, wall_alive
@@ -393,6 +394,92 @@ class Service:
             r["upcoming"] = [f"{e['date']} {e.get('time') or ''} {e['ccy']} {e['desc']}".replace("  ", " ") for e in hits[:60]]
         d["imports"] = self.store.bloomberg_imports()
         return d
+
+    # ---- events moved for a whole currency -----------------------------
+    def currency_events(self, ccy: str, pair: str | None = None) -> dict:
+        """Upcoming relevant events of one currency, one line per release, as every pair
+        sees them (desk moves applied), with the expiry they weigh on in `pair`; and the
+        moves whose event the calendar no longer has on that date."""
+        ccy = (ccy or "").upper()
+        holidays, cal = self.store.load_calendar()
+        rules = self.store.load_event_defaults()["rows"]
+        tz = self.store.config().get("calendar_tz", "Europe/Zurich")
+        rec = self.get(pair) if pair else None
+        ccys = split_pair(pair) if pair and ccy in split_pair(pair) else (ccy, ccy)
+        today = date.today().isoformat()
+        rows, seen = [], set()
+        for ev in cal:
+            if ev["ccy"] != ccy:
+                continue
+            w = rule_weight(ev, rules)
+            frm = ev.get("moved_from") or {}
+            if w is None or max(ev["date"], frm.get("date") or "") < today:
+                continue
+            key = (ev["desc"], ev["date"], ev.get("time") or "")
+            if key in seen:                       # listed twice in the calendar: once here too
+                continue
+            seen.add(key)
+            release = ev["date"] + (f" {ev['time']}" if ev.get("time") else "")
+            if ev.get("ts"):
+                release = to_local(datetime.fromisoformat(ev["ts"]), tz).strftime("%Y-%m-%d %H:%M")
+            rows.append({"ccy": ccy, "desc": ev["desc"], "ticker": ev.get("ticker") or "", "source": ev.get("source"),
+                         "date": release[:10], "time": release[11:], "weight": w,
+                         "orig_date": frm.get("date") or ev["date"], "orig_time": frm.get("time", ev.get("time") or ""),
+                         "moved": frm or None,
+                         "expiry": expiry_for(ev, ccys, holidays, self.cut_of(rec)).isoformat()})
+        rows.sort(key=lambda r: (r["date"], r["time"] or "99", -r["weight"], r["desc"]))
+        found = {move_key(r["ccy"], r["desc"], r["orig_date"]) for r in rows if r["moved"]}
+        stale = [m for m in self.store.load_event_moves() if m["ccy"] == ccy
+                 and move_key(m["ccy"], m["desc"], m["date"]) not in found and max(m["date"], m["new_date"]) >= today]
+        return {"ccy": ccy, "rows": rows, "stale": stale, "tz": tz}
+
+    def save_event_moves(self, changes: list[dict]) -> dict:
+        """Move events for a whole currency (or undo a move). Every pair in that currency
+        then has them on the new expiry; a pair's own weight on the expiry the events left
+        follows them (a version of its own, source event-move) when nothing else of the
+        currency weighs there, else it is reported to check."""
+        rules = self.store.load_event_defaults()["rows"]
+        ccys = {str(c.get("ccy") or "").upper() for c in changes}
+        names = {f"{str(c.get('ccy') or '').upper()} {' '.join(str(c.get('desc') or '').split())}" for c in changes}
+        pairs = [p for p in sorted(self.cache) if set(split_pair(p)) & ccys]
+
+        def defaults(cal, holidays):
+            return {p: default_events(p, cal, rules, holidays=holidays, cut=self.cut_of(self.get(p))) for p in pairs}
+        before = defaults(*reversed(self.store.load_calendar()))
+        moves = self.store.save_event_moves(changes, self.user, now_iso())
+        after = defaults(*reversed(self.store.load_calendar()))
+        report = {}
+        for p in pairs:
+            rec = self.get(p)
+            w = rec.get("weights") or {}
+            if w.get("use_defaults") is False or not w.get("events"):
+                continue
+            plans = plan_override_moves(before[p], after[p], names)
+            evs, notes = apply_override_moves(w["events"], plans)
+            if notes:
+                report[p] = notes
+            if evs == w["events"]:
+                continue
+            state = {k: copy.deepcopy(rec.get(k)) for k in STATE_KEYS}
+            state["weights"]["events"] = evs
+            try:
+                self.publish(p, state, rec["version"], "Event moved: " + "; ".join(notes), "event-move",
+                             extra={"event_moves": plans})
+            except Exception as e:           # a conflict: the trader is told to check the pair
+                report[p] = notes + [f"not changed ({e}); move its own weight by hand"]
+        self.store.journal({"ts": now_iso(), "kind": "event_defaults", "user": self.user, "instance": self.instance})
+        self._notify({"type": "event_defaults", "user": self.user})
+        return {"moves": moves, "pairs": report}
+
+    def rebase_event_moves(self, pair: str, events: list[dict], since: int) -> list[dict]:
+        """A draft's events with the desk moves published for the pair since version `since`."""
+        latest = self.store.latest(pair)
+        if latest is None or latest["version"] <= since:
+            return events
+        for r in reversed(self.store.history(pair, latest["version"] - since)):     # oldest first
+            if r.get("source") == "event-move" and r.get("event_moves"):
+                events, _ = apply_override_moves(events, r["event_moves"])
+        return events
 
     # ---- event weights to Fenics (XML poster) and Front Arena -----------
     def _weights_target(self, pair: str) -> tuple[dict, dict, dict, date]:
@@ -981,7 +1068,7 @@ class Service:
                 "ours": mt <= datetime.fromisoformat(rec["ts"]).timestamp() + 30}
 
     def publish(self, pair: str, draft: dict, expected_version: int | None,
-                comment: str = "", source: str = "manual") -> dict:
+                comment: str = "", source: str = "manual", extra: dict | None = None) -> dict:
         pair = normalise_pair(pair)
         if source == "manual" and any(not e.get("deleted") and not event_complete(e)
                                       for e in (draft.get("weights") or {}).get("events") or []):
@@ -993,7 +1080,7 @@ class Service:
                 state, expected_version = self._rebase_over_market(state, expected_version)
             state, warnings = self._derive(state)
             rec = self._append(state, warnings, expected_version, comment, source,
-                               marked=source == "manual")
+                               marked=source == "manual", extra=extra)
         self._schedule(pair, source)
         return rec
 
@@ -1058,8 +1145,11 @@ class Service:
         if latest is None or latest["version"] <= expected:
             return state, expected
         newer = self.store.history(state["pair"], latest["version"] - expected)
-        if any(r.get("source") not in ("market", "propagation", "excel", "event-prune") for r in newer):
+        if any(r.get("source") not in ("market", "propagation", "excel", "event-prune", "event-move") for r in newer):
             return state, expected                    # a real conflict - reported by append
+        for r in reversed(newer):                     # oldest first: the desk moved events meanwhile, so does the draft
+            if r.get("source") == "event-move" and r.get("event_moves") and state.get("weights"):
+                state["weights"]["events"], _ = apply_override_moves(state["weights"].get("events") or [], r["event_moves"])
         if any(r.get("source") == "event-prune" for r in newer) and state.get("weights"):
             today = date.today().isoformat()             # the leader removed the past events meanwhile: so does the draft
             state["weights"]["events"] = [e for e in state["weights"].get("events") or [] if not (e.get("date") or today) < today]

@@ -12,6 +12,7 @@ Layout under the data root:
     calendar/events.csv          ccy,date,description  (manual events, e.g. elections)
     calendar/bloomberg/<CCY>.json  last Bloomberg ECO import per currency
     calendar/event_defaults.csv  ccy,event,weight,ticker  (relevant events + default weights)
+    calendar/event_moves.json    events the desk moved for a whole currency (+ .log.jsonl)
     config.json                  export directories etc.
 
 Writers take the pair's lock, check that the latest version is the one the
@@ -31,6 +32,7 @@ import io
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -39,6 +41,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from .calendar import apply_event_moves, move_key
 from .derived import upgrade_corr
 
 LOCK_TIMEOUT = 15.0     # seconds to wait for a lock
@@ -464,7 +467,7 @@ class Store:
         (events.csv) and every event of the Bloomberg imports. Only events on
         the list of relevant events get a weight (calendar.rule_weight)."""
         d = self.root / "calendar"
-        files = [d / "holidays.csv", d / "events.csv"] + sorted((d / "bloomberg").glob("*.json"))
+        files = [d / "holidays.csv", d / "events.csv", d / "event_moves.json"] + sorted((d / "bloomberg").glob("*.json"))
         key = []
         for f in files:
             try:
@@ -500,7 +503,52 @@ class Store:
                 continue
             for e in imp.get("events", []):
                 events.append(dict(e, desc=e["name"], source="bloomberg"))
+        events = apply_event_moves(events, self.load_event_moves(), self.config().get("calendar_tz") or "Europe/Zurich")
         return holidays, events
+
+    # ---- events moved for a whole currency -----------------------------
+    def _moves_path(self) -> Path:
+        return self.root / "calendar" / "event_moves.json"
+
+    def load_event_moves(self) -> list[dict]:
+        """[{ccy, desc, date (as the calendar has it), time, new_date, new_time, user, ts}]"""
+        try:
+            return json.loads(self._moves_path().read_text(encoding="utf-8")).get("moves") or []
+        except (OSError, ValueError, AttributeError):
+            return []
+
+    def save_event_moves(self, changes: list[dict], user: str, ts: str) -> list[dict]:
+        """Add, change or (new_date empty) undo moves, keyed by currency, name and the
+        calendar's date. Returns all moves."""
+        clean = []
+        for c in changes:
+            ccy, desc, day = (str(c.get(k) or "").strip() for k in ("ccy", "desc", "date"))
+            nd, nt = str(c.get("new_date") or "").strip(), str(c.get("new_time") or "").strip()
+            if len(ccy) != 3 or not desc:
+                raise ValueError("A move needs the currency and the event")
+            date.fromisoformat(day)
+            if nd:
+                try:
+                    date.fromisoformat(nd)
+                except ValueError:
+                    raise ValueError(f"{desc}: {nd!r} is not a date (yyyy-mm-dd)") from None
+            if nt and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", nt):
+                raise ValueError(f"{desc}: {nt!r} is not a time (hh:mm, 24-hour)")
+            clean.append({"ccy": ccy.upper(), "desc": desc, "date": day, "time": str(c.get("time") or ""),
+                          "new_date": nd, "new_time": nt})
+        with self.lock("event-moves", user):
+            moves = {move_key(m["ccy"], m["desc"], m["date"]): m for m in self.load_event_moves()}
+            for c in clean:
+                k = move_key(c["ccy"], c["desc"], c["date"])
+                if not c["new_date"] or (c["new_date"] == c["date"] and c["new_time"] in ("", c["time"])):
+                    moves.pop(k, None)                 # back where the calendar has it
+                else:
+                    moves[k] = dict(c, user=user, ts=ts)
+            out = sorted(moves.values(), key=lambda m: (m["new_date"], m["ccy"], m["desc"]))
+            atomic_write(self._moves_path(), json.dumps({"moves": out}, indent=1))
+            _append_line(self.root / "calendar" / "event_moves.log.jsonl",
+                         json.dumps({"ts": ts, "user": user, "changes": clean}, separators=(",", ":")))
+        return out
 
     def bloomberg_imports(self) -> dict[str, dict]:
         """Per currency: when the last Bloomberg import was made, by whom, from which file."""

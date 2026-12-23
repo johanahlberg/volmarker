@@ -322,7 +322,8 @@
   <li>Type a weight to override the default for this pair; <b>↺</b> goes back to the default; <code>0</code> switches the event off but still sends it to Fenics and Front Arena.</li>
   <li><b>✕</b> deletes an event for this pair (a desk default for this pair only): it leaves the curve and isn't sent to Fenics or Front Arena. It is kept with its weight, including one you had typed, in case it was a mistake: <b>Show deleted</b> under the table lists the deleted events, struck through, and <b>↺</b> brings one back as it was. Publish to apply either.</li>
   <li>Click an event's name to <b>flag</b> it: the row turns peach and bold with an orange bar on the left, e.g. the next FOMC. Flags are yours (saved for you, not for the desk) and per pair: a flag set on EURUSD doesn't show on USDJPY. Click again to unflag; a flag goes by itself once the event has passed. Its expiry is shaded the same way in <b>Test dates</b>. Tick <b>Flagged only</b> (above the table, saved for you) to list just your flagged events. To rename one of the pair's own events, double-click its name.</li>
-  <li><b>+ Event</b> adds a one-off (an election, say). The new row is empty and at the top: type the date, currency, description and weight yourself. Nothing is filled in for you, so there is no default to forget to change. Publish stops until the row is complete or removed. It moves to its place once everything is filled in.</li>
+  <li><b>+ Event</b> adds a one-off (an election, say). The new row is empty and at the top: type the date, currency, description and weight yourself. Nothing is filled in for you, so there is no default to forget to change. Publish stops until the row is complete or removed. It moves to its place once everything is filled in. A one-off applies to this pair only: to move an event for every pair, use <b>Currency events</b> further down the tab.</li>
+  <li>The pair's own rows (its one-offs, and defaults whose weight you typed) keep their date, currency and name editable until the expiry has passed (double-click the name to rename it). Note that a weight of the pair's own on an expiry replaces the desk defaults of that currency there: typed on the ECB's expiry under EUR, it is the whole EUR weight of that day.</li>
   <li>Past events are removed from the pair every morning (the leader app does it, after saving the day's weights in the analysis history). <b>Remove past</b> does it straight away.</li>
   <li>Hover over a release time to see how it maps to the expiry: the release in the cut's time zone (24-hour clock), before or after the cut, and any weekend it rolls over.</li>
   <li>Several events of one currency on one expiry add up and the name shows the biggest one, e.g. <i>Change in Nonfarm Payrolls +1</i>. Hover over a name to see every event on that expiry, both currencies, with weight and release time, and the day total; hover over the <b>Σ</b> for the breakdown of the default.</li>
@@ -342,6 +343,14 @@
 <figure><img src="shots/wt-curve.png" alt="Interpolated ATM curve"></figure>
 <p>The interpolated ATM for every expiry over the next six months, draft against published, so you can see the bumps your events make.</p>
 
+<h3>Currency events</h3>
+<p>Every upcoming relevant event of one currency, one line per release, as every pair sees it: pick the currency (EUR or USD on EURUSD) at the top of the card. Use it when an event moves, e.g. the French election brought forward from Saturday 17 April to Sunday 11 April: type the new date (and a new time if that changed too; empty keeps the release time, and an event without a time weighs on its own date) and press <b>Save moves</b>. After a confirmation every pair in that currency has the event on its new expiry; <b>Expiry</b> shows the one in the pair you are on. Changes stay unsaved (marked, <b>Revert</b> forgets them) until you save them, and they are the desk's: nobody needs to publish anything.</p>
+<ul>
+  <li>A pair's own weight on the expiry the event leaves (an override, or the event deleted for that pair) goes with it, with a new version of that pair (<i>Event moved</i> in History); a trader who is editing the pair keeps their edits. If that expiry still has other events of the currency, the weight can't be split: the pair is listed after saving, to check by hand.</li>
+  <li><b>Moved from</b> shows where the calendar has it and who moved it; <b>↺</b> puts it back. <b>Moved only</b> lists just the moved events. In the Events table, hovering over the release time says the desk moved it.</li>
+  <li>The move names the event by currency, name and the calendar's date. If a later Bloomberg import already has it on the new date, the move finds nothing on the old date any more and is listed as such, greyed: remove it with <b>✕</b>.</li>
+  <li>Times are in <code>calendar_tz</code> (Europe/Zurich), as in the Release column.</li>
+</ul>
 <h3>Market dailies</h3>
 <figure><img src="shots/wt-dailies.png" alt="Market dailies"></figure>
 <p>The FMD dailies (1D–14D) against your weights: market forward vol (pink) and yours (blue) per daily expiry. <i>Implied event</i> is the event weight the market prices on that day. <b>Calibrate event weights to dailies</b> writes those implied weights into your draft: all on the currency with the event when only one has one, otherwise half to each (named after that currency's own event, or <i>FMD daily</i>), keeping the weekend and holiday factors.</p>
@@ -625,6 +634,7 @@
   <tr><td><code>calendar/events.csv</code></td><td>Manual dated events (e.g. elections): <code>ccy,date,description</code>.</td></tr>
   <tr><td><code>calendar/event_defaults.csv</code></td><td>The desk's relevant events and default weights (edited in the app).</td></tr>
   <tr><td><code>calendar/bloomberg/</code></td><td>The last Bloomberg calendar import per currency.</td></tr>
+  <tr><td><code>calendar/event_moves.json</code></td><td>Events the desk moved for a whole currency (Currency events), with who and when; every change is also logged in <code>event_moves.log.jsonl</code>.</td></tr>
   <tr><td><code>pairs/&lt;PAIR&gt;/</code></td><td>Every version of the pair, plus its monthly archive.</td></tr>
   <tr><td><code>market_history/</code></td><td>The recorded FMD quotes, one compressed file per month: only quotes that changed since the last round, and a full set at the start of each day.</td></tr>
   <tr><td><code>analysis/</code></td><td>The tables for analysis (section 17), one file per month, and <code>_state.json</code>, which records the last day added.</td></tr>

@@ -230,5 +230,111 @@ class TestPublish(unittest.TestCase):
         self.assertNotIn(iso(-3), [e["date"] for e in rec["weights"]["events"]])
 
 
+class TestCurrencyMoves(unittest.TestCase):
+    """An event moved for a whole currency (French election from Sat 17 Apr to Sun 11 Apr)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(self.tmp.name)
+        self.svc = Service(self.store, "anna")
+        y = date.today().year + 1
+        self.old, self.new = date(y, 4, 17), date(y, 4, 11)
+        self.exp = lambda d: (d + timedelta(days=(7 - d.weekday()) % 7 if d.weekday() >= 5 else 0)).isoformat()
+        (self.store.root / "calendar" / "events.csv").write_text(
+            "ccy,date,description\n"
+            f"EUR,{self.old},French election\nEUR,{self.exp(self.new)},Spain GDP\nUSD,{self.old},NFP\n")
+        self.store.save_event_defaults([{"ccy": "EUR", "event": "French election", "weight": 1.0},
+                                        {"ccy": "EUR", "event": "Spain GDP", "weight": 0.2},
+                                        {"ccy": "USD", "event": "NFP", "weight": 0.5}], None, "anna", "2026-01-01T00:00+00:00")
+        for p in ("EURUSD", "EURCHF", "USDJPY"):
+            self.svc.create_pair(p, "marked", None, False)
+            s = new_state(p)
+            for i, t in enumerate(TENORS):
+                s["tenors"][t].update(atm=6.0 + 0.1 * i, spread=0.4, rr25=-0.5, bf25=0.2)
+            self.svc.publish(p, s, 1)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def draft(self, pair):
+        rec = self.store.latest(pair)
+        return {k: copy.deepcopy(rec.get(k)) for k in STATE_KEYS}
+
+    def defaults(self, pair):
+        return {(e["date"], e["ccy"]): e["weight"] for e in self.svc.pair_default_events(pair)}
+
+    def test_move_reaches_every_pair_of_the_currency(self):
+        old, new = self.exp(self.old), self.exp(self.new)
+        self.assertEqual(self.defaults("EURCHF"), {(new, "EUR"): 0.2, (old, "EUR"): 1.0})
+        res = self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(),
+                                          "new_date": self.new.isoformat()}])
+        self.assertEqual(res["pairs"], {})
+        for p in ("EURUSD", "EURCHF"):
+            self.assertEqual(self.defaults(p).get((new, "EUR")), 1.2, p)
+            self.assertNotIn((old, "EUR"), self.defaults(p))
+        self.assertEqual(self.defaults("EURUSD")[(old, "USD")], 0.5)      # the USD event stays
+        rows = self.svc.currency_events("EUR", "EURUSD")["rows"]
+        fr = next(r for r in rows if r["desc"] == "French election")
+        self.assertEqual((fr["date"], fr["orig_date"], fr["expiry"], fr["moved"]["user"]),
+                         (self.new.isoformat(), self.old.isoformat(), new, "anna"))
+        # undone: back on the calendar's date
+        self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(), "new_date": ""}])
+        self.assertEqual(self.defaults("EURCHF")[(old, "EUR")], 1.0)
+        self.assertEqual(self.store.load_event_moves(), [])
+
+    def test_new_time_and_bad_input(self):
+        self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(),
+                                    "new_date": self.new.isoformat(), "new_time": "20:00"}])
+        ev = next(e for e in self.store.load_calendar()[1] if e["desc"] == "French election")
+        self.assertEqual((ev["date"], ev["time"]), (self.new.isoformat(), "20:00"))
+        self.assertTrue(ev["ts"].startswith(f"{self.new}T20:00+02:00"))          # Zurich, summer time
+        with self.assertRaisesRegex(ValueError, "not a time"):
+            self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(),
+                                        "new_date": self.new.isoformat(), "new_time": "25:00"}])
+        with self.assertRaisesRegex(ValueError, "not a date"):
+            self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(),
+                                        "new_date": "2027-02-30"}])
+
+    def test_pair_override_follows_and_open_draft_too(self):
+        old, new = self.exp(self.old), self.exp(self.new)
+        d = self.draft("EURUSD")
+        d["weights"] = {"events": [{"date": old, "ccy": "EUR", "desc": "EUR French election", "weight": 1.5}]}
+        self.svc.publish("EURUSD", d, 2)
+        d = self.draft("EURCHF")
+        d["weights"] = {"events": [{"date": old, "ccy": "EUR", "desc": "EUR French election", "weight": 0.7,
+                                    "deleted": True, "of": "default"}]}
+        self.svc.publish("EURCHF", d, 2)
+        trader = self.draft("EURUSD")                     # someone is editing EURUSD meanwhile
+        res = self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(),
+                                          "new_date": self.new.isoformat()}])
+        self.assertEqual(sorted(res["pairs"]), ["EURCHF", "EURUSD"])
+        rec = self.store.latest("EURUSD")
+        self.assertEqual(rec["source"], "event-move")
+        # the override moved, and Spain GDP (a default already on the new expiry) keeps its weight
+        self.assertEqual(sorted((e["date"], e["desc"], e["weight"]) for e in rec["weights"]["events"]),
+                         [(new, "EUR French election", 1.5), (new, "EUR Spain GDP", 0.2)])
+        eff = self.svc.effective_weights("EURUSD", rec["weights"])["events"]
+        self.assertEqual(sum(e["weight"] for e in eff if e["date"] == new and e["ccy"] == "EUR"), 1.7)
+        # EURCHF had it deleted: still off there, Spain GDP still on
+        eff = self.svc.effective_weights("EURCHF", self.store.latest("EURCHF")["weights"])["events"]
+        self.assertEqual([(e["date"], e["weight"]) for e in eff if e["ccy"] == "EUR"], [(new, 0.2)])
+        # the trader's publish takes the move along, keeping their edit
+        trader["tenors"]["1M"]["atm"] = 6.5
+        rec = self.svc.publish("EURUSD", trader, 3)
+        self.assertEqual(sorted(e["date"] for e in rec["weights"]["events"]), [new, new])
+        self.assertEqual(rec["tenors"]["1M"]["atm"], 6.5)
+
+    def test_override_covering_other_events_is_reported(self):
+        old = self.exp(self.old)
+        (self.store.root / "calendar" / "events.csv").write_text(
+            (self.store.root / "calendar" / "events.csv").read_text() + f"EUR,{self.old},Spain GDP\n")
+        d = self.draft("EURUSD")
+        d["weights"] = {"events": [{"date": old, "ccy": "EUR", "desc": "mine", "weight": 2.0}]}
+        self.svc.publish("EURUSD", d, 2)
+        res = self.svc.save_event_moves([{"ccy": "EUR", "desc": "French election", "date": self.old.isoformat(),
+                                          "new_date": self.new.isoformat()}])
+        self.assertIn("check it", res["pairs"]["EURUSD"][0])
+        self.assertEqual(self.store.latest("EURUSD")["version"], 3)          # left as it was
+
+
 if __name__ == "__main__":
     unittest.main()

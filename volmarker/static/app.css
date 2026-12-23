@@ -374,6 +374,16 @@ label.btnlike:hover { border-color: var(--accent); }
 #events input.ev.ovr { background: var(--dirty); color: var(--dirty-ink); padding: 2px 4px; }
 #events input.ev.bad { outline: 2px solid var(--critical); }
 #events input.evdate { width: 10.5ch; min-width: 10.5ch; }
+/* currency events: the same quiet cells; a moved event is tinted, an unsaved change marked */
+#ce-table input.ce { border: 0; border-radius: 0; background: transparent; padding: 2px 0; color: inherit; font: inherit;
+  font-family: var(--mono); width: 10.5ch; min-width: 10.5ch; }
+#ce-table input.ce[data-f=time] { width: 6ch; min-width: 6ch; }
+#ce-table tr:hover input.ce { box-shadow: inset 0 -1px 0 var(--axis); }
+#ce-table input.ce:focus { box-shadow: none; outline: 2px solid var(--accent); outline-offset: 1px; }
+#ce-table input.ce.ovr { background: var(--dirty); color: var(--dirty-ink); padding: 2px 4px; }
+#ce-table input.ce.bad { outline: 2px solid var(--critical); }
+#ce-table tr.ce-moved td:first-child { box-shadow: inset 3px 0 0 var(--s2); }
+#ce-table tr.ce-dirty td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .tag.xl { color: var(--s2); }
 .tag.xl.bad { color: var(--critical); font-weight: 700; }
 .setup .su-indent { margin-left: 18px; }
